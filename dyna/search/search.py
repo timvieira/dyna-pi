@@ -1,9 +1,9 @@
 import numpy as np
 from arsenal import colors, take, Integerizer, timelimit
 from arsenal.datastructures.pdict import pdict
-from collections import Counter
-from functools import lru_cache
+from collections import Counter, deque
 from time import time
+from functools import partial
 from itertools import product
 
 from dyna import (
@@ -11,6 +11,7 @@ from dyna import (
     make_smt_measure, unifies, covers, fresh, ProgramCollection, MostGeneralSet
 )
 from dyna.transform.fold import prune_r_S
+from dyna.transform.hoist import hoist, hoist_proposals, is_range_restricted, tidy
 from dyna.util import OrderedSet
 
 
@@ -70,6 +71,10 @@ class AgendaBasedSearch:
             ALLOW_REVERSIBLE=False,
             ALLOW_LCT=False,
             ALLOW_SLASH=False,
+            HOIST=(),
+            hoist_share=0.25,
+            hoist_depth=1,
+            ABBREVIATE=False,
             seed=0,
     ):
         if isinstance(program, str): program = Program(program)
@@ -84,6 +89,23 @@ class AgendaBasedSearch:
         self.ALLOW_SLASH = ALLOW_SLASH
         self.ALLOW_REVERSIBLE = ALLOW_REVERSIBLE
 
+        # Hoisting with the parameters from `hoist_proposals`.  `HOIST` is a subset of ('slash', 'lct').  A hoisted
+        # program starts a new history, so it has its own safety measure.  The proposals form a lazy queue that
+        # gets at most a `hoist_share` fraction of the running time.
+        assert set(HOIST) <= {'slash', 'lct'}, HOIST
+        self.HOIST = HOIST
+        self.hoist_share = hoist_share
+        self.hoist_depth = hoist_depth
+        self.hoist_time = 0.0
+        self.hoist_stats = Counter()
+        self._hoists = deque()
+        self._hoisted = {program}
+        self._abbreviated = set()
+        self._add_hoists(program, 1)
+
+        # `ABBREVIATE`: queue the abbreviation of each popped program that is not range restricted.
+        self.ABBREVIATE = ABBREVIATE
+        self._start_time = time()
         self.pops = 0
         self.pushes = 0
         self.pop_stats = Counter()
@@ -96,7 +118,8 @@ class AgendaBasedSearch:
         self._n_check_measure = 0
         self._n_check_measure_fails = 0
 
-        self.measure = make_smt_measure(program)
+        self._measures = {}
+        self._is_safe = {}
 
         self.verbosity = 0
         self.verbosity_K = 1
@@ -105,8 +128,6 @@ class AgendaBasedSearch:
 
         self._best = program
         self._best_cost = program.prune_fast().degrees()
-
-        self._start_time = time()
 
         self.P = Integerizer()
 
@@ -130,7 +151,9 @@ class AgendaBasedSearch:
 
     def _run_agenda(self):
 
-        while self.agenda:  # pragma: no branch
+        while self.agenda or self._hoists:
+            self._drive_hoist()
+            if not self.agenda: continue
             self.pops += 1
 
             if np.random.uniform() <= self.p_greedy:
@@ -149,6 +172,7 @@ class AgendaBasedSearch:
             self.chart.add(i)
 
             x_cost = x.program.prune_fast().degrees()
+            if self.ABBREVIATE: self._add_abbreviation(x.program)
             if x_cost < self._best_cost:
                 self._best = x.program
                 self._best_cost = x_cost
@@ -167,15 +191,63 @@ class AgendaBasedSearch:
 
             self.drive(x)
 
-    @lru_cache(None)
     def check_measure(self, p):
         assert isinstance(p, Program), type(p)   # avoid silly mistakes
         if not isinstance(p, (Fold, Unfold)): return True   # don't bother checking in these cases
-        m = self.measure(p)
-        self._n_check_measure += 1
-        s = m.is_safe()   # we add the safety conditions of the current complete program
-        if not s: self._n_check_measure_fails += 1
+        root = p.root
+        key = (id(root), p)
+        s = self._is_safe.get(key)
+        if s is None:
+            if id(root) not in self._measures:
+                self._measures[id(root)] = (root, make_smt_measure(root))    # hold `root` so that its id stays unique
+            m = self._measures[id(root)][1](p)
+            self._n_check_measure += 1
+            self._is_safe[key] = s = m.is_safe()   # we add the safety conditions of the current complete program
+            if not s: self._n_check_measure_fails += 1
         return s
+
+    def _add_hoists(self, p, depth):
+        if depth > self.hoist_depth or not self.HOIST: return
+        p = p.snap_unifications().reset_transform_history()     # expose variables that are shared through `=`
+        if 'slash' in self.HOIST:
+            self._hoists.append((depth, (partial(hoist, p, x, pos) for x, pos in hoist_proposals(p)), 0.1))
+        if 'lct' in self.HOIST:
+            vectors = {frozenset(pos.items()): pos for _, pos in hoist_proposals(p)}   # LCT has no divisor
+            self._hoists.append((depth, (partial(hoist, p, None, pos, lct=True) for pos in vectors.values()), 0.1))
+
+    def _add_abbreviation(self, p):
+        p = p.prune_fast()
+        if is_range_restricted(p) or p in self._abbreviated: return
+        self._abbreviated.add(p)
+        self._hoists.append((self.hoist_depth, iter([partial(tidy, p)]), 0.1))
+
+    def _drive_hoist(self):
+        """Run the next job in the queue, if there is time for it.
+
+        A job may use `need` seconds, and starts only once the queue's share of the running time covers that.  If
+        it times out, it goes back in the queue with twice the time."""
+        if not self._hoists: return
+        depth, jobs, need = self._hoists[0]
+        if self.agenda and self.hoist_time + need > self.hoist_share * (time() - self._start_time): return
+        self._hoists.popleft()
+        start = time()
+        job = next(jobs, None)
+        if job is not None:
+            self._hoists.append((depth, jobs, 0.1))    # round robin
+            self.hoist_stats['tried'] += 1
+            try:
+                with timelimit(need):
+                    q = job()
+            except timelimit.Timeout:
+                q = None
+                self.hoist_stats['timeout'] += 1
+                self._hoists.append((depth, iter([job]), 2*need))
+            if q is not None and q not in self._hoisted:
+                self._hoisted.add(q)
+                self.hoist_stats['added'] += 1
+                self._update(State(q, set(), set(), None))
+                self._add_hoists(q, depth + 1)
+        self.hoist_time += time() - start
 
     def _update(self, _x):
         assert isinstance(_x, State)
@@ -367,7 +439,7 @@ class AgendaBasedSearch:
                 pos1 = pos.copy()
                 pos1[r] = j
 
-                q = ref.lct(x, {ref.rules.index(r): j for r,j in pos1.items()})
+                q = ref.lct({ref.rules.index(r): j for r,j in pos1.items()}, x=x)
                 new = q.prune().abbreviate().prune().reset_transform_history()
 
                 if 1:
