@@ -936,7 +936,13 @@ input/output declarations</summary>\
         magic_fn = self.gen_functor('$magic')
         def magic(t): return Term(magic_fn, t)
 
-        rules = [Rule(magic(r.head), *reorder(r.body, set())) for r in self.outputs]
+        rules = []
+        for r in self.outputs:
+            ordered = reorder(r.body, set())
+            rules.append(Rule(magic(r.head), *ordered))                # seed
+            for j, f in enumerate(ordered):                            # demand each idb subgoal of the output's body
+                if not self.is_exogenous(f):
+                    rules.append(Rule(magic(f), *ordered[:j]))
         for r in self.rules:
             gH = magic(r.head)
             ordered = reorder(r.body, term_vars(r.head))
