@@ -242,6 +242,18 @@ def test_recursive_input_is_output(magic):
     """)
 
 
+def test_lookup_input_with_rules():
+    # `lookup` leaves an input as itself, even if it also has rules.  The item
+    # denotes its full value, so adding its rules would double count them.
+    p = Program("""
+    y(1) += x(1) * 0.5.
+    goal += y(1).
+    inputs: y(_); x(_).
+    outputs: goal.
+    """)
+    p.user_lookup('y(1)').assert_equal('y(1) += y(1).')
+
+
 # ----------------------------------------------------------------------
 # Stress tests: programs where magic-bounding is *necessary* for
 # pass-1 termination. These are deliberately not parametrized — the
