@@ -10,7 +10,7 @@ from dyna import Program, SolverLimitation, InstFault
 def test_budgets():
 
     # Runs forever on terms of constant size.  With `f(s(X)) += f(X)` the terms get deeper, and Python's recursion
-    # limit can stop the solver before the budget does.
+    # limit comes into play.
     p = Program("""
     f(0).
     f(Y) += f(X), Y is X+1.
