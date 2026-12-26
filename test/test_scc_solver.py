@@ -281,12 +281,14 @@ def test_ground_term_growth_needs_magic():
 
 @pytest.mark.timelimit
 def test_ground_term_growth_bare_diverges():
-    # Same program as `test_ground_term_growth_needs_magic`, without magic:
-    # the bare bounding pass diverges — pass-1 must be budget-truncated.
+    # Like `test_ground_term_growth_needs_magic`, without magic: the bare
+    # bounding pass diverges — pass-1 must be budget-truncated.  It counts with
+    # numbers, because terms that get deeper can reach Python's recursion limit
+    # before the budget runs out.
     p = Program("""
     f(0).
-    f(g(X)) += f(X).
-    goal += f(g(g(g(0)))).
+    f(Y) += f(X), Y is X+1.
+    goal += f(3).
     """, '', 'goal.')
 
     d_bare = p.scc_solver(solver=2, magic=False, budget=.2)

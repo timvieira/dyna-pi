@@ -9,9 +9,11 @@ from dyna import Program, SolverLimitation, InstFault
 @pytest.mark.timelimit
 def test_budgets():
 
+    # Runs forever on terms of constant size.  With `f(s(X)) += f(X)` the terms get deeper, and Python's recursion
+    # limit can stop the solver before the budget does.
     p = Program("""
     f(0).
-    f(s(X)) += f(X). % runs forever
+    f(Y) += f(X), Y is X+1.
     """)
 
     with assert_throws(Timeout):
