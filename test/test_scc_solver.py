@@ -189,6 +189,59 @@ def test_data_arg(magic):
     """)
 
 
+def test_input_with_rules(magic):
+    # was a regression: an input that also has rules was treated as a leaf, so
+    # pass 1 never reached `x(1)`, and pass 2 silently discarded its update.
+    p = Program("""
+    x(1) += c(1).
+    y(1) += x(1) * 0.5.
+    goal += y(1).
+    inputs: y(_); c(_).
+    outputs: goal.
+    """)
+
+    p.scc_solver(magic=magic, data='c(1) += 1. y(1) += 1.').user_query('goal').assert_equal("""
+    goal += 1.5.
+    """)
+
+    # no data for `y`: only its rules contribute
+    p.scc_solver(magic=magic, data='c(1) += 1.').user_query('goal').assert_equal("""
+    goal += 0.5.
+    """)
+
+
+def test_input_with_rules_partial_declaration(magic):
+    # The declaration covers part of `f` and the rule defines another part.
+    p = Program("""
+    f(1,X) += g(X).
+    goal += f(I,X).
+    inputs: f(0,_); g(_).
+    outputs: goal.
+    """)
+
+    p.scc_solver(magic=magic, data='f(0,5) += 1. g(7) += 1.').user_query('goal').assert_equal("""
+    goal += 2.
+    """)
+
+
+def test_recursive_input_is_output(magic):
+    # `p` is an input, an output, and recursive.
+    p = Program("""
+    p(J) += p(I) * e(I,J).
+    inputs: p(_); e(_,_).
+    outputs: p(_).
+    """)
+
+    p.scc_solver(magic=magic, data="""
+    p(1) += 1. p(2) += 1.
+    e(1,2) += 0.5. e(2,3) += 1.
+    """).user_query('p(_)').assert_equal("""
+    p(1) += 1.
+    p(2) += 1.5.
+    p(3) += 1.5.
+    """)
+
+
 # ----------------------------------------------------------------------
 # Stress tests: programs where magic-bounding is *necessary* for
 # pass-1 termination. These are deliberately not parametrized — the

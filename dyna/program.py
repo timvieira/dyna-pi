@@ -949,6 +949,44 @@ input/output declarations</summary>\
         tp.magic_fn = magic_fn
         return tp
 
+    def _separate_data(self, data):
+        """Give the data for inputs that also have rules a name of its own.
+
+        The value of such an item is its data plus what its rules derive, so it
+        is not a leaf, but `is_exogenous` treats every declared input as one.
+        For each such `b`, rename its data to a fresh input `$b_data` and add
+        the rule `b(X,Y) += $b_data(X,Y).`, which makes `b` an ordinary item.
+
+        Returns the program and data unchanged if there are no such inputs.
+        """
+        def sig(x):
+            return (x.fn, x.arity) if isinstance(x, Term) else (x, 0)
+
+        defined = {sig(r.head) for r in self}
+        names = {}
+        for r in self.inputs or ():
+            s = sig(r.head)
+            if s in defined and s not in names:
+                names[s] = self.gen_functor(f'${s[0]}_data')
+        if not names:
+            return self, data
+
+        def rename(x):
+            return Term(names[sig(x)], *(x.args if isinstance(x, Term) else ()))
+
+        rules, inputs = list(self), [r for r in self.inputs if sig(r.head) not in names]
+        for (fn, arity), name in names.items():
+            xs = [Var(f'X{i}') for i in range(arity)]
+            rules.append(Rule(Term(fn, *xs), Term(name, *xs)))
+            inputs.append(Rule(Term(name, *xs)))
+
+        p = self.spawn(rules)
+        p.set_input_types(Program(inputs))
+        return p, data.spawn([
+            Rule(rename(r.head), *r.body) if sig(r.head) in names else r
+            for r in data
+        ])
+
     def scc_solver(self, *, solver=None, magic=False, data='', budget=None):
         """Goal-directed, two-pass evaluator.
 
@@ -968,7 +1006,8 @@ input/output declarations</summary>\
         if not isinstance(data, Program):
             data = Program(data, semiring=self.Semiring)
 
-        p = self.linearize()
+        p, data = self._separate_data(data)
+        p = p.linearize()
 
         bound_program = p.magic_templates() if magic else p
 
