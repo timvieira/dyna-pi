@@ -12,7 +12,13 @@ Usage: python test/hoist_benchmarks.py [seconds per run]
 """
 from collections import namedtuple
 
-Benchmark = namedtuple('Benchmark', 'src, source, fold_unfold, slash, lct, note')
+
+class Benchmark(namedtuple('Benchmark', 'src, source, fold_unfold, slash, lct, note')):
+    @property
+    def define(self):
+        "Writing definitions directly should do as well as the best of the others."
+        return min(self.fold_unfold, self.slash, self.lct)
+
 
 benchmarks = {}
 
@@ -167,7 +173,7 @@ outputs: goal(_).
 """, source=3, fold_unfold=2, slash=2, lct=2, note='the recursion already runs the right way')
 
 
-METHODS = {'fold_unfold': (), 'slash': ('slash',), 'lct': ('lct',)}
+METHODS = {'fold_unfold': (), 'slash': ('slash',), 'lct': ('lct',), 'define': ('define',)}
 
 
 def search(p, method, target, seconds, max_pops=float('inf')):

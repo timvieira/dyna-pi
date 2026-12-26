@@ -11,6 +11,7 @@ from dyna import (
     make_smt_measure, unifies, covers, fresh, ProgramCollection, MostGeneralSet
 )
 from dyna.transform.fold import prune_r_S
+from dyna.transform.generate import definitions
 from dyna.transform.hoist import hoist, hoist_proposals, is_range_restricted, tidy
 from dyna.util import OrderedSet
 
@@ -92,7 +93,8 @@ class AgendaBasedSearch:
         # Hoisting with the parameters from `hoist_proposals`.  `HOIST` is a subset of ('slash', 'lct').  A hoisted
         # program starts a new history, so it has its own safety measure.  The proposals form a lazy queue that
         # gets at most a `hoist_share` fraction of the running time.
-        assert set(HOIST) <= {'slash', 'lct'}, HOIST
+        # 'define' writes the hoisted program down directly (see `dyna.transform.generate`).
+        assert set(HOIST) <= {'slash', 'lct', 'define'}, HOIST
         self.HOIST = HOIST
         self.hoist_share = hoist_share
         self.hoist_depth = hoist_depth
@@ -209,6 +211,16 @@ class AgendaBasedSearch:
     def _add_hoists(self, p, depth):
         if depth > self.hoist_depth or not self.HOIST: return
         p = p.snap_unifications().reset_transform_history()     # expose variables that are shared through `=`
+        if 'define' in self.HOIST:
+            # Start with the abbreviated source: abbreviation exposes arguments that are always equal.  It can be
+            # slow, so it is a job too, and it queues the definitions for its result.
+            def add(q): self._hoists.append((depth, (job for _, job in definitions(q, inline=True)), 0.1))
+            def abbreviated():
+                q = tidy(p)
+                if q is not None: add(q)
+                return q
+            self._hoists.append((depth, iter([abbreviated]), 0.1))
+            add(p)
         if 'slash' in self.HOIST:
             self._hoists.append((depth, (partial(hoist, p, x, pos) for x, pos in hoist_proposals(p)), 0.1))
         if 'lct' in self.HOIST:

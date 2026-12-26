@@ -26,7 +26,7 @@ def values(p, data, outputs):
     return table
 
 
-@pytest.mark.parametrize('method', ['slash', 'lct'])
+@pytest.mark.parametrize('method', ['slash', 'lct', 'define'])
 @pytest.mark.parametrize('name', benchmarks)
 def test_reaches_degree(name, method):
     b = benchmarks[name]; p = Program(b.src)

@@ -122,7 +122,10 @@ def tidy(p, max_size=60):
     # When type analysis truncates a list, abbreviation can drop an argument that the value does depend on.  The
     # sum over the dropped argument then shows up as a new factor of infinity.
     if _infinities(q) > _infinities(p): return
-    q = _inline(p.spawn(list(q.rules)), lambda q, r: not _is_renaming(q, r), max_size)
+    try:
+        q = _inline(p.spawn(list(q.rules)), lambda q, r: not _is_renaming(q, r), max_size)
+    except AssertionError:                # e.g., a rule that cannot be eliminated linearly
+        return
     return q and q.prune_fast().reset_transform_history()
 
 
