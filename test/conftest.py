@@ -16,9 +16,17 @@ rounds in 3 of 3 runs, and 2 of 6 full-suite runs hung. Without coverage there
 were 0 hangs in 600 rounds. The marked tests still run in local runs without
 `--cov`.
 
+The other way to lose a `Timeout`: if the SIGALRM lands while a finalizer runs,
+such as z3's `__del__`, Python prints the exception and drops it.  The alarm
+rings only once, so the code under test then runs forever (or until it hits the
+recursion limit).  Earlier tests leave z3 objects behind, and the garbage
+collector can get to them at any time.  So the marked tests run with the
+collector off, after a full collection.
+
 Effect: CI does not exercise solver budgets (`budget=`), `ProgramCollection.race`,
 or `scc_solver`'s budget-truncated pass.
 """
+import gc
 import pytest
 
 
@@ -33,3 +41,17 @@ def pytest_collection_modifyitems(config, items):
     for item in items:
         if 'timelimit' in item.keywords:
             item.add_marker(skip)
+
+
+@pytest.fixture(autouse=True)
+def _no_finalizers_during_timelimit(request):
+    "See above: a `Timeout` that is raised in a finalizer is lost."
+    if 'timelimit' not in request.keywords:
+        yield
+        return
+    gc.collect()
+    gc.disable()
+    try:
+        yield
+    finally:
+        gc.enable()
