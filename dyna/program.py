@@ -1345,8 +1345,9 @@ input/output declarations</summary>\
             r = Rule(q, q)
             r.i = None
             yield r
-            # Note: We fall thru (rather than return) in case there are also
-            # rules that fire on q.
+            # Return rather than fall through: `q` here denotes the item's full
+            # value (data plus any rules), so also yielding its rules would
+            # double count.
             return
 
         # ______________________________________________________________________
