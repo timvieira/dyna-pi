@@ -1594,6 +1594,14 @@ input/output declarations</summary>\
         from dyna.transform.unfold import Unfold
         return Unfold(self, i, j, **kwargs)
 
+    def change_items(self, views):
+        """
+        Store facts under other names and arguments. Each view is a rule `old(pattern) += new(args)`;
+        see `ChangeItems` for examples and side conditions.
+        """
+        from dyna.transform.change import ChangeItems
+        return ChangeItems(self, views)
+
     # TODO: add max_iters option
     def unfold_x(self, x, verbosity=0):
         """
