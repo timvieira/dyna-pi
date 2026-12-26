@@ -322,6 +322,55 @@ def test_bodied_output_seed_unification():
     """)
 
 
+def test_bodied_output_seed_derived_binder(magic):
+    # was a regression: the output's body was never demanded, so the seed waited
+    # for `want`, and `want` waited for its demand.
+    p = Program("""
+    goal(1) += 1.
+    goal(2) += 1.
+    goal(3) += 1.
+    want(X) += also(X).
+    also(X) += c(X).
+    """, 'c(_).', Program('goal(X) :- want(X).'))
+
+    p.scc_solver(magic=magic, data='c(1) += 1. c(3) += 1.').user_query('goal(_)').assert_equal("""
+    goal(1) += 1.
+    goal(3) += 1.
+    """)
+
+
+def test_bodied_output_seed_input_with_rules(magic):
+    # `want` is an input that also has a rule; both sources are demanded.
+    p = Program("""
+    goal(1) += 1.
+    goal(2) += 1.
+    goal(3) += 1.
+    want(2) += 1.
+    """, 'want(_).', Program('goal(X) :- want(X).'))
+
+    p.scc_solver(magic=magic, data='want(1) += 1.').user_query('goal(_)').assert_equal("""
+    goal(1) += 1.
+    goal(2) += 1.
+    """)
+
+
+def test_bodied_output_seed_chained_binders(magic):
+    # The second subgoal's demand is bound by the first.
+    p = Program("""
+    goal(1) += 1.
+    goal(2) += 1.
+    goal(3) += 1.
+    want(X) += c(X).
+    ok(X) += e(X).
+    """, 'c(_). e(_).', Program('goal(X) :- want(X), ok(X).'))
+
+    p.scc_solver(magic=magic, data="""
+    c(1) += 1. c(2) += 1. e(2) += 1. e(3) += 1.
+    """).user_query('goal(_)').assert_equal("""
+    goal(2) += 1.
+    """)
+
+
 def test_bodied_output_seed_input_binder():
     # Bodied output `goal(X) :- want(X)` with `want` declared as input —
     # the seed body is range-restricted by the input data, so only the
