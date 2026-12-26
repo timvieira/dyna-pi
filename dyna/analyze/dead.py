@@ -2,13 +2,56 @@
 Dead rule elimination
 """
 
-from dyna import TransformedProgram, Program, Rule
-from dyna.term import fresh, Product, DisjointEstimate
+from dyna import Derivation, TransformedProgram, Program, Rule
+from dyna.term import Term, covers, fresh, Product, DisjointEstimate
 from dyna.util.graphs import Hypergraph
 
 
 #from arsenal import timers
 #T = timers()
+
+
+class Prune(TransformedProgram):
+    """
+    Remove rules, or replace a rule by some of its instances.
+
+    `origin[i]` is the index in `parent` of the rule that new rule `i` came from, so it has the same measure.
+
+    `exact` means that every item keeps its value, for all data that the input declarations allow.  This is what we
+    get from bottom-up analysis.  Then each name still has one meaning, so definitions from before this step are still
+    true, and we can go on folding and unfolding.
+
+    Pruning by what the outputs need is not exact.  A name that stays may lose some of its items, so it changes its
+    meaning.  That is fine as a last step.  To specialize for one use and go on, define a new name for it instead:
+    for example, `g(X) += f(X,0).`, then unfold and fold.
+    """
+
+    def __init__(self, name, parent, rules, origin, exact=False):
+        super().__init__(name, parent, rules)
+        self.origin = list(origin)
+        self.exact = exact
+        self.copies = {}
+        for i, k in enumerate(self.origin):
+            self.copies.setdefault(k, []).append(i)
+
+    def transform(self, d):
+        return Derivation.map(d, self._transform)
+
+    def _transform(self, n):
+        for i in self.copies.get(n.i, ()):
+            if covers(Term('$rule', *self.rules[i]), Term('$rule', *n.r)):
+                return self.d(i)(n.head, *self.transform(n.body))
+        raise ValueError(f'this derivation of `{n.head}` was pruned')
+
+    def untransform(self, d):
+        return Derivation.map(d, lambda n: self.parent.d(self.origin[n.i])(n.head, *self.untransform(n.body)))
+
+    def compute_measure(self, M):
+        "Fold-unfold safety measure: each rule has the measure of the rule it came from. `M` is the Measure context."
+        if not self.exact:
+            return M.zero_measure(self)
+        m = M(self.parent)
+        return M.safety([m.m[k] for k in self.origin], self, m._safe)
 
 
 def prune_very_fast(program):
@@ -88,15 +131,15 @@ def _hg_prune_very_fast(program):
 
     T = g.reachability(inputs, outputs)
 
-    active_rules = []
-    for (h,_,bs), r in zip(E, program):
-        if (h in T) and all((b in T) for b in bs):
-            active_rules.append(r)
+    return _keep(program, 'prune-very-fast', [i for h,i,bs in E if (h in T) and all((b in T) for b in bs)])
 
-    if len(program) == len(active_rules):
+
+def _keep(program, name, active, **kwargs):
+    "Keep the rules at the indices `active`."
+    if len(program) == len(active):
         return program
     else:
-        return TransformedProgram('prune-very-fast', program, active_rules)
+        return Prune(name, program, [program.rules[i] for i in active], active, **kwargs)
 
 
 # TODO: unify with `dyna.analysis.CoarseGraph`
@@ -152,9 +195,6 @@ class ProgramCoarsening:
                     yield (*v, *vs)
 
 
-# TODO: make a TransformedProgram subclass that can track the metadata, e.g.,
-# the coarsening.  It probably also makes sense to implement some of the
-# derivation mappings and rule measures.
 def prune_fast(program):
     "Prune based on superficial items in the program"
 
@@ -165,12 +205,7 @@ def prune_fast(program):
     def good(x):
         return any(True for _ in c.useful(x))
 
-    active_rules = [r for r in program if good(r.head) and all(good(b) for b in r.body)]
-
-    if len(program) == len(active_rules):
-        return program
-    else:
-        return TransformedProgram('prune-fast', program, active_rules)
+    return _keep(program, 'prune-fast', [i for i, r in enumerate(program) if good(r.head) and all(good(b) for b in r.body)])
 
 
 # TODO: [2022-11-12 Sat] this can be very slow (e.g., dead.py:test_cky0 takes
@@ -178,19 +213,16 @@ def prune_fast(program):
 #
 # TODO: implement the improved version from the dissertation, that version
 # supports general types, much like the new abbreviation transformation.
-def _prune_specialize(p, analysis):
+def _prune_specialize(p, analysis, exact=False):
     D = DisjointEstimate([r.head for r in analysis])
     S = Program([Rule(x) for x in D])
     # Note: the code below differs from `Program.instantiate` because the head can drive.
-    new = [fresh(r) for r in p for _ in S.join(r.head, *r.body)]
-    new = TransformedProgram('prune-specialize', p, new)
+    new = [(i, fresh(r)) for i, r in enumerate(p) for _ in S.join(r.head, *r.body)]
+    new = Prune('prune-specialize', p, [r for _, r in new], [i for i, _ in new], exact=exact)
     return p if new == p else new
 
 
-def _prune_dead(p, analysis):
+def _prune_dead(p, analysis, exact=False):
     # Note: differs from `Program.instantiate` as the head can drive.
-    new = [r for r in p if any(True for _ in analysis.join(r.head, *r.body))]
-    if len(p) == len(new):
-        return p
-    else:
-        return TransformedProgram('prune-dead', p, new)
+    active = [i for i, r in enumerate(p) if any(True for _ in analysis.join(r.head, *r.body))]
+    return _keep(p, 'prune-dead', active, exact=exact)

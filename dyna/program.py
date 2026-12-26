@@ -1851,6 +1851,9 @@ input/output declarations</summary>\
         """
         Program specialization: remove dead and useless rules with fine-grained reachability analysis,
         and it will specialize rules (including splitting) when static variable assignments are known.
+
+        With `bottom_up_only`, every item keeps its value, so it is safe to fold and unfold afterwards.  Otherwise,
+        only the items that the outputs need do, and the safety measure rejects later steps (see `Prune`).
         """
         from dyna.analyze.dead import _prune_specialize, _prune_dead
         if bottom_up_only:
@@ -1858,9 +1861,9 @@ input/output declarations</summary>\
         else:
             s = self.usefulness_analysis(**kwargs)
         if specialize:
-            return _prune_specialize(self, s.chart)
+            return _prune_specialize(self, s.chart, exact=bottom_up_only)
         else:
-            return _prune_dead(self, s.chart)
+            return _prune_dead(self, s.chart, exact=bottom_up_only)
 
     # TODO: Should the default behavior for `abbreviate` be to abbreviate with
     # respect to the /useful/ items rather than the /possible/ items?
