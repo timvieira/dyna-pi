@@ -7,7 +7,7 @@ from arsenal import colors, iterview
 from IPython.display import HTML
 from io import StringIO
 
-from dyna.term import covers, fresh, Product, unify
+from dyna.term import FAIL, Subst, covers, fresh, Product, unify
 from dyna.util import escape_str, escape_html, dot2svg, tikz, latex
 from dyna.rule import Rule, is_const
 from dyna import PrettyPrinter
@@ -458,34 +458,22 @@ def reorder_subgoals(D, r, R):
     `D`'s instantiated top rule)
     """
 
-    possible = r.folds_by(R)
-    if not possible:    # pragma: no cover
-        msg = (f"""
-        failed to re-order subgoal order:
+    # `r` is an instance of `R`, so its variables may have values; this is only a
+    # matching problem, and not a fold.
+    head = Subst().cover(R.head, r.head)
+    if head is not FAIL:
+        for _, align, remaining in R.body.covers(r.body, s=head):
+            if not remaining:
+                # `align` maps positions in `r` to positions in `R`
+                return [D.body[j] for j in sorted(align, key=align.get)]
+
+    if Derivation.SAFE:    # pragma: no cover
+        raise AssertionError(f"""
+        failed to re-order subgoals:
         want: {R}
         have: {r}
         """)
-
-        if Derivation.SAFE:
-            raise AssertionError(msg)
-        else:
-            return D.body
-
-    [t] = possible
-
-    assert not t.remaining, [R, r, t]  # we shouldn't have any more fuzzy matches
-    # permute subgoals to match the rule
-    bs = [D.body[j] for i,j in sorted(t.align.items())]
-    # check that the permutation did the trick
-    if not covers(R, Rule(r.head, *[r.body[j] for i,j in sorted(t.align.items())])):  # pragma: no cover
-        if Derivation.SAFE:
-            raise AssertionError(f"""
-            failed to re-order subgoals:
-            want: {R}
-            have: {r}
-            ====> {Rule(r.head, *[r.body[j] for i,j in sorted(t.align.items())])}
-            """)
-    return bs
+    return D.body    # pragma: no cover
 
 
 #from contextlib import contextmanager

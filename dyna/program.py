@@ -1751,7 +1751,16 @@ input/output declarations</summary>\
         for generalized folds.
         """
         proposals = NoDupsSet([], Rule.same)
+        def propose(u):
+            if skip_trivial and len(u.body) == 1 and u.head == u.body[0]: return
+            proposals.add(u)
+
+        # Folds with open arguments: a definition does not use them, but another
+        # one for the same item might.  Combine these across the definitions.
+        partial = NoDupsSet([], lambda s, t: s.close().same(t.close()))
+
         for i in range(len(defs)):
+            opened = []
             d_sig = defs.rules[i]._body_fns
             for j in range(len(self)):
                 if skip_zero_width and (len(self.rules[j].body) == 0 or len(defs.rules[i].body) == 0):
@@ -1759,22 +1768,20 @@ input/output declarations</summary>\
                 p_sig = self.rules[j]._body_fns
                 is_sub = all(d_sig[k] <= p_sig[k] for k in d_sig)
                 if not is_sub: continue   # skip because it is guaranteed to be unproductive
-                for u in self.rules[j].folds_by(defs.rules[i]):
-                    #if not defs.safe_inline(u.body[u.j]): continue
-                    if skip_trivial and len(u.body) == 1 and u.head == u.body[0]: continue
+                for u in self.rules[j].open_folds_by(defs.rules[i]):
                     # Experimental - Disallowing empty matches reduces many of
                     # the crummy fold proposals. This improves efficiency.
                     # However, it looks like this kind of fold is useful for the
                     # evenodd_list example so we shouldn't prune it - we should
                     # somehow give it low priority.
-                    proposals.add(u)
-                    #got.append(u)
-                #if len(got) == 0 and not self[j].same(defs[i]):
-                #    print('try fold:', parent[j])
-                #    print('      by:', defs[i])
-                #    print('    p-sig:', p_sig)
-                #    print('    d-sig:', d_sig)
-                #    for u in got: print('  ->', u)
+                    propose(u.close())
+                    if u.unused: opened.append(u)
+
+            for u in [m for s in partial for t in opened for m in s.merge(t)]:
+                propose(u.close())
+                if u.unused: opened.append(u)
+            for u in opened: partial.add(u)
+
         return proposals
 
     def to_collection(self):

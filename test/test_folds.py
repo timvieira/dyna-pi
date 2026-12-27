@@ -358,6 +358,77 @@ def test_geom_unfold():
     assert p0 in p3.to_collection().reversible_megafolds().reversible_megafolds()
 
 
+#_______________________________________________________________________________
+# Arguments that a definition does not use
+
+def folds_with(rules, defs):
+    "The valid folds of all of `rules` by `defs`."
+    p = Program(rules); d = Program(defs)
+    return [q.r for q in p.partial_megafolds(defs=d) if len(q.S) == len(p)]
+
+
+def check_folds(rules, defs, want):
+    got = folds_with(rules, defs)
+    assert len(got) == 1, got
+    assert got[0].same(Program(want).rules[0]), got
+
+
+def test_another_rule_fills_an_unused_argument():
+    # neither definition uses every argument, so no single one determines the fold
+    check_folds("""
+    goal += e(X,Y) * d(Y,Z).
+    goal += g(X,Z) * d(Y,Z).
+    """, """
+    foo(X,Y,Z) += e(X,Y).
+    foo(X,Y,Z) += g(X,Z).
+    """, 'goal += foo(X,Y,Z) * d(Y,Z).')
+
+
+def test_three_rules_fill_the_arguments():
+    check_folds("""
+    goal += a(X) * d(X,Y,Z).
+    goal += b(Y) * d(X,Y,Z).
+    goal += c(Z) * d(X,Y,Z).
+    """, """
+    foo(X,Y,Z) += a(X).
+    foo(X,Y,Z) += b(Y).
+    foo(X,Y,Z) += c(Z).
+    """, 'goal += foo(X,Y,Z) * d(X,Y,Z).')
+
+
+def test_unused_argument_with_a_variable_of_its_own():
+    # Y in the first rule and Z in the second occur nowhere else.  They have to be the same variable: with
+    # foo(X,Y,Z), each rule would lose one variable and gain a factor of infinity.
+    check_folds("""
+    goal += e(X,Y) * d(W).
+    goal += g(X,Z) * d(W).
+    """, """
+    foo(X,Y,Z) += e(X,Y).
+    foo(X,Y,Z) += g(X,Z).
+    """, 'goal += foo(X,Y,Y) * d(W).')
+
+
+def test_argument_that_no_rule_uses():
+    check_folds("""
+    goal += e(X,Y) * d(Y,Z).
+    goal += g(X,Z) * d(Y,Z).
+    """, """
+    foo(X,Y,Z,U) += e(X,Y).
+    foo(X,Y,Z,U) += g(X,Z).
+    """, 'goal += foo(X,Y,Z,"junk") * d(Y,Z).')
+
+
+def test_unused_arguments_do_not_merge_variables():
+    # the rules differ in how X and Y meet `d`, so they are not one fold
+    assert folds_with("""
+    goal += e(X,Y) * d(Y,Z).
+    goal += g(X,Z) * d(Y,Y).
+    """, """
+    foo(X,Y,Z) += e(X,Y).
+    foo(X,Y,Z) += g(X,Z).
+    """) == []
+
+
 if __name__ == '__main__':
     from arsenal import TestingFramework
     tf = TestingFramework(globals())

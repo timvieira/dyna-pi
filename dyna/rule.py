@@ -1,7 +1,8 @@
 from collections import Counter
-from dyna.term import Term, term_vars, canonicalize, fresh, snap, Var, Product, Subst, FAIL
+from dyna.term import Term, term_vars, canonicalize, fresh, snap, Var, Product, Subst, FAIL, is_var
 
 from functools import cached_property, lru_cache
+from itertools import permutations
 from dyna.util import FrozenBag, OrderedSet
 
 def fn(x): return x.fn if isinstance(x, Term) else x
@@ -102,8 +103,16 @@ class Rule(Term):
         from dyna import Program
         return Program([self])
 
-    @lru_cache
     def folds_by(self, r):
+        "Ways to fold the definition `r` into this rule.  Arguments that `r` does not use get an arbitrary value."
+        return {t.close() for t in self.open_folds_by(r)}
+
+    @lru_cache
+    def open_folds_by(self, r):
+        """
+        Ways to fold the definition `r` into this rule, with the arguments that
+        `r` does not use left open (see `FoldedRule.unused`).
+        """
 
         folds = set()
 
@@ -113,32 +122,20 @@ class Rule(Term):
 
             rest = Product([self.body[k] for k in remaining])
 
-            # [2022-03-05 Sat] The junk-binding trick: If `r` is
-            # non-range-restricted and we don't bind any of its head variables,
-            # we can end up with unwanted infinite multiplicity.  Our workaround
-            # is to bind the variable to an arbitrary "junk" value.
-            #
-            # Here is an example:
+            # A head variable that is not in the body of `r` is an argument that
+            # `r` does not use: its value is the same whatever we put there.  We
+            # cannot leave a variable, as that would sum over all its values:
             #
             #   goal += b(X) * c(X) * d(Z).
-            #   foo(X,Y) += b(X) * c(X).   % Y is free
+            #   foo(X,Y) += b(X) * c(X).   % Y is not used
             #
-            # Without this trick, we'll try the following fold
+            #   goal += foo(X,Y) * d(Z).   % unfolds to b(X) * c(X) * d(Z) * inf.
             #
-            #   goal += f(X,Y) * d(Z).
-            #
-            # which we have to reject because unfolding it will introduce an
-            # unwanted infinite multiplicity due to the Y variable (that wasn't
-            # in the original rule).
-            #
-            #   goal += b(X) * c(X) * inf * d(Z).
-            #
-            # As a general rule, fold should never introduce a variable - it
-            # should only drop variables (by pushing them into the folder).
-            #
-            annoying_var = (term_vars(R.head) - term_vars(R.body)) - term_vars(rest)
-            if 0: print('annoying_var:', annoying_var)
-            R = Subst({v: "junk" for v in annoying_var})(R)
+            # Another rule for `foo` may use the argument, and then only one
+            # value is right.  So we record it as open here; `merge` and `close`
+            # fill it in.
+            unused = {v: fresh(v) for v in term_vars(r.head) - term_vars(r.body)}
+            R = Subst(unused)(R)
 
             t = FoldedRule(
 
@@ -151,7 +148,8 @@ class Rule(Term):
                 folder = r,
                 subst = subst,
                 align = align,
-                remaining = sorted(remaining)
+                remaining = sorted(remaining),
+                unused = tuple(unused.values()),
 
             )
 
@@ -179,7 +177,7 @@ class Rule(Term):
 class FoldedRule(Rule):
 
     def __init__(self, head, left, subgoal, right,
-                 folded, folder, subst, align, remaining):
+                 folded, folder, subst, align, remaining, unused=()):
 
         self.left = left
         self.subgoal = subgoal
@@ -192,6 +190,7 @@ class FoldedRule(Rule):
         self.subst = subst
         self.align = align
         self.remaining = remaining
+        self.unused = unused     # variables that stand for arguments that are still open
 
         self.j = len(self.left)
 
@@ -206,7 +205,49 @@ class FoldedRule(Rule):
             subst=self.subst,
             align=self.align,
             remaining=self.remaining,
+            unused=tuple(m(v) for v in self.unused),
         )
+
+    def close(self):
+        "Give the open arguments an arbitrary value."
+        return Subst({v: "junk" for v in self.unused})(self) if self.unused else self
+
+    def merge(self, other):
+        """
+        The ways to read `self` and `other` as one folded rule, where an open
+        argument of one takes the value that the other has there.  The rules'
+        own variables may be renamed, but not merged or given a value.
+        """
+        other = fresh(other)
+        if self.subgoal.signature != other.subgoal.signature or len(self.right) != len(other.right): return
+        unused = {*self.unused, *other.unused}
+        mine = [v for v in term_vars(self) if v not in unused]
+        theirs = [v for v in term_vars(other) if v not in unused]
+        if len(mine) != len(theirs): return
+
+        # First match what both rules know.
+        known = [k for k, ab in enumerate(zip(self.subgoal.args, other.subgoal.args))
+                 if unused.isdisjoint(term_vars(ab))]
+        def facts(t): return Product([Term('$known', t.head, *[t.subgoal.args[k] for k in known]), *t.right])
+
+        for subst, _, _ in facts(other).covers(facts(self)):
+            names = {v: subst(v) for v in theirs if v in subst}
+            if not _is_renaming(names): continue
+            # A variable that only one of the rules shows in an open argument of
+            # the other can correspond to any such variable of the other.
+            rest = [v for v in mine if v not in set(names.values())]
+            for order in permutations(rest):
+                rename = Subst({**names, **dict(zip([v for v in theirs if v not in names], order))})
+                fill = Subst().mgu(rename(other.subgoal), self.subgoal)
+                if fill is FAIL: continue
+                back = {fill(v): v for v in mine}
+                if len(back) < len(mine) or not all(is_var(v) for v in back): continue
+                subgoal = Subst({x: v for x, v in back.items() if x is not v})(fill(self.subgoal))
+                yield FoldedRule(
+                    self.head, self.left, subgoal, self.right,
+                    folded=self.folded, folder=self.folder, subst=self.subst, align=self.align, remaining=self.remaining,
+                    unused=tuple(v for v in term_vars(subgoal) if v in unused),
+                )
 
     def sub(self, s):
         return FoldedRule(
@@ -219,7 +260,13 @@ class FoldedRule(Rule):
             subst=self.subst,
             align=self.align,
             remaining=self.remaining,
+            unused=tuple(v for v in map(s, self.unused) if is_var(v)),
         )
+
+
+def _is_renaming(m):
+    "Does the dictionary `m` map to variables, one-to-one?"
+    return all(is_var(v) for v in m.values()) and len(set(m.values())) == len(m)
 
 
 class RuleAnalyzer_:
