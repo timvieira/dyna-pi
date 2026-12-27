@@ -1,5 +1,5 @@
 from collections import Counter
-from dyna.term import Term, term_vars, canonicalize, fresh, snap, Var, Product, Subst, FAIL
+from dyna.term import Term, term_vars, canonicalize, fresh, snap, Var, Product, Subst, FAIL, is_var
 
 from functools import cached_property, lru_cache
 from dyna.util import FrozenBag, OrderedSet
@@ -165,11 +165,16 @@ class Rule(Term):
 
             # Safety check: variable-locality condition. Folds should not
             # bind r-locals and should not introduce variables (it would
-            # messing up the multiplicity).
-            V_inside = term_vars(R.body) - term_vars(R.head)
-            V_outside = term_vars(self.head) | term_vars(rest)
+            # messing up the multiplicity).  `r` sums over its locals
+            # independently of everything else, so each must match a variable of
+            # its own.  Look at what each local of `r` matched: in `R`, a local
+            # that was bound to a constant or to a head variable is gone.
+            V_inside = [subst(v) for v in term_vars(r.body) - term_vars(r.head)]
+            V_outside = term_vars(self.head) | term_vars(rest) | term_vars(R.head)
 
-            if V_inside.isdisjoint(V_outside):
+            if (all(is_var(v) for v in V_inside)
+                and len(set(V_inside)) == len(V_inside)
+                and V_outside.isdisjoint(V_inside)):
                 folds.add(t)
 
         return folds

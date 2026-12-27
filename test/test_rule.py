@@ -250,6 +250,27 @@ def test_same():
 
 
 
+def test_folds_by_local_variables():
+    # The definition sums over V independently of everything else, so V must match a variable of its own.
+
+    def folds(rule, definition):
+        [r] = Program(rule)
+        [d] = Program(definition)
+        return Program(list(r.folds_by(d)))
+
+    d = 'h(T) += p(V,T).'
+    folds('goal += p(X,Y) * q(Y).', d).assert_equal('goal += h(Y) * q(Y).')
+
+    folds('goal += p(Y,Y) * q(Y).', d).assert_equal('')     # V and T are the same variable
+    folds('goal += p(0,Y) * q(Y).', d).assert_equal('')     # V is a constant
+    folds('goal += p(X,Y) * q(X).', d).assert_equal('')     # V is used in the rest of the rule
+    folds('goal(X) += p(X,Y).', d).assert_equal('')         # V is used in the head
+
+    # two locals that match the same variable
+    folds('goal += p(X,X).', 'h += p(U,V).').assert_equal('')
+
+
+
 if __name__ == '__main__':
     from arsenal.testing_framework import testing_framework
     testing_framework(globals())
