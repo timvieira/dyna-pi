@@ -478,3 +478,27 @@ def test_magic_termination_name_independent(pred):
 if __name__ == '__main__':
     from arsenal.testing_framework import testing_framework
     testing_framework(globals())
+
+
+@pytest.mark.parametrize('magic', [False, True])
+def test_open_output_and_open_chart_item(magic):
+    # Canonical items share their variables.  The search for dependencies used to bind the variables of the output
+    # h($X0,$X1,$X2), and so also those of h(p0,$X0,$X0) in the chart.  Items that are needed then looked useless.
+    p = Program("""
+    h(P,T,T) += nil(P).
+    h(P,Q,R) += c(P,X,P2) * v(Q,X,Q2) * h(P2,Q2,R).
+    v(P,X,Q) += c(P,X,Q).
+    inputs: nil(_); c(_,_,_).
+    outputs: h(_,_,_).
+    """)
+    data = """
+    nil(p0) += 1.
+    c(p1,a,p0) += 1.
+    c(p2,b,p0) += 1.
+    """
+    s = (p + Program(data)).scc_solver(solver=2, magic=magic)
+    s.sol().user_query('h(X,Y,Z)').assert_equal("""
+    h(p0,T,T) += 1.
+    h(p1,p1,p0) += 1.
+    h(p2,p2,p0) += 1.
+    """)
