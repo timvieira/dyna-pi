@@ -324,6 +324,28 @@ def test_builtin_constraint_dispatch():
         Solver(p)()
 
 
+@pytest.mark.parametrize('src, want', [
+    # p(X) matches subgoals that do not unify with each other.
+    ('p(X) += 1. goal += p(a) * p(b).', 1),
+    ('p(X) += 1. goal += p(a) * p(b) * p(c).', 1),
+    # The same, with an overlapping ground item: (3 + 2) * 3.
+    ('p(X) += 3. p(a) += 2. goal += p(a) * p(b).', 15),
+    # Identical subgoals.
+    ('p(X) += 3. goal += p(a) * p(a).', 9),
+    # Ground items, and an item that changes more than once: x = 0.1 + x * x.
+    ('x += 0.1. x += x * x. goal += x.', (1 - 0.6 ** 0.5) / 2),
+])
+def test_item_matches_several_subgoals(src, want):
+    "Each derivation is counted once, however many subgoals the updated item matches."
+    p = Program(src)
+    want = f'goal += {want}.'
+    p.agenda().user_query('goal').assert_equal(want)
+    Solver(p)().user_query('goal').assert_equal(want)
+    for magic in (False, True):
+        q = Program('outputs: goal. ' + src)
+        q.scc_solver(solver=2, magic=magic).user_query('goal').assert_equal(want)
+
+
 @pytest.mark.timelimit
 def test_budgets():
     from arsenal.robust import Timeout

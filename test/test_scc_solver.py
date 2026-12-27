@@ -189,6 +189,71 @@ def test_data_arg(magic):
     """)
 
 
+def test_input_with_rules(magic):
+    # was a regression: an input that also has rules was treated as a leaf, so
+    # pass 1 never reached `x(1)`, and pass 2 silently discarded its update.
+    p = Program("""
+    x(1) += c(1).
+    y(1) += x(1) * 0.5.
+    goal += y(1).
+    inputs: y(_); c(_).
+    outputs: goal.
+    """)
+
+    p.scc_solver(magic=magic, data='c(1) += 1. y(1) += 1.').user_query('goal').assert_equal("""
+    goal += 1.5.
+    """)
+
+    # no data for `y`: only its rules contribute
+    p.scc_solver(magic=magic, data='c(1) += 1.').user_query('goal').assert_equal("""
+    goal += 0.5.
+    """)
+
+
+def test_input_with_rules_partial_declaration(magic):
+    # The declaration covers part of `f` and the rule defines another part.
+    p = Program("""
+    f(1,X) += g(X).
+    goal += f(I,X).
+    inputs: f(0,_); g(_).
+    outputs: goal.
+    """)
+
+    p.scc_solver(magic=magic, data='f(0,5) += 1. g(7) += 1.').user_query('goal').assert_equal("""
+    goal += 2.
+    """)
+
+
+def test_recursive_input_is_output(magic):
+    # `p` is an input, an output, and recursive.
+    p = Program("""
+    p(J) += p(I) * e(I,J).
+    inputs: p(_); e(_,_).
+    outputs: p(_).
+    """)
+
+    p.scc_solver(magic=magic, data="""
+    p(1) += 1. p(2) += 1.
+    e(1,2) += 0.5. e(2,3) += 1.
+    """).user_query('p(_)').assert_equal("""
+    p(1) += 1.
+    p(2) += 1.5.
+    p(3) += 1.5.
+    """)
+
+
+def test_lookup_input_with_rules():
+    # `lookup` leaves an input as itself, even if it also has rules.  The item
+    # denotes its full value, so adding its rules would double count them.
+    p = Program("""
+    y(1) += x(1) * 0.5.
+    goal += y(1).
+    inputs: y(_); x(_).
+    outputs: goal.
+    """)
+    p.user_lookup('y(1)').assert_equal('y(1) += y(1).')
+
+
 # ----------------------------------------------------------------------
 # Stress tests: programs where magic-bounding is *necessary* for
 # pass-1 termination. These are deliberately not parametrized — the
@@ -216,12 +281,14 @@ def test_ground_term_growth_needs_magic():
 
 @pytest.mark.timelimit
 def test_ground_term_growth_bare_diverges():
-    # Same program as `test_ground_term_growth_needs_magic`, without magic:
-    # the bare bounding pass diverges — pass-1 must be budget-truncated.
+    # Like `test_ground_term_growth_needs_magic`, without magic: the bare
+    # bounding pass diverges — pass-1 must be budget-truncated.  It counts with
+    # numbers, because terms that get deeper can reach Python's recursion limit
+    # before the budget runs out.
     p = Program("""
     f(0).
-    f(g(X)) += f(X).
-    goal += f(g(g(g(0)))).
+    f(Y) += f(X), Y is X+1.
+    goal += f(3).
     """, '', 'goal.')
 
     d_bare = p.scc_solver(solver=2, magic=False, budget=.2)
@@ -266,6 +333,55 @@ def test_bodied_output_seed_unification():
     d = p.scc_solver(solver=2, magic=True)
     d.user_query('goal(_)').assert_equal("""
     goal(5) += 1.
+    """)
+
+
+def test_bodied_output_seed_derived_binder(magic):
+    # was a regression: the output's body was never demanded, so the seed waited
+    # for `want`, and `want` waited for its demand.
+    p = Program("""
+    goal(1) += 1.
+    goal(2) += 1.
+    goal(3) += 1.
+    want(X) += also(X).
+    also(X) += c(X).
+    """, 'c(_).', Program('goal(X) :- want(X).'))
+
+    p.scc_solver(magic=magic, data='c(1) += 1. c(3) += 1.').user_query('goal(_)').assert_equal("""
+    goal(1) += 1.
+    goal(3) += 1.
+    """)
+
+
+def test_bodied_output_seed_input_with_rules(magic):
+    # `want` is an input that also has a rule; both sources are demanded.
+    p = Program("""
+    goal(1) += 1.
+    goal(2) += 1.
+    goal(3) += 1.
+    want(2) += 1.
+    """, 'want(_).', Program('goal(X) :- want(X).'))
+
+    p.scc_solver(magic=magic, data='want(1) += 1.').user_query('goal(_)').assert_equal("""
+    goal(1) += 1.
+    goal(2) += 1.
+    """)
+
+
+def test_bodied_output_seed_chained_binders(magic):
+    # The second subgoal's demand is bound by the first.
+    p = Program("""
+    goal(1) += 1.
+    goal(2) += 1.
+    goal(3) += 1.
+    want(X) += c(X).
+    ok(X) += e(X).
+    """, 'c(_). e(_).', Program('goal(X) :- want(X), ok(X).'))
+
+    p.scc_solver(magic=magic, data="""
+    c(1) += 1. c(2) += 1. e(2) += 1. e(3) += 1.
+    """).user_query('goal(_)').assert_equal("""
+    goal(2) += 1.
     """)
 
 

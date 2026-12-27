@@ -21,7 +21,6 @@ class Solver(BaseSolver):
     """
 
     def __init__(self, program, debug=False, priority=None, AgendaType=LocatorMaxHeap):
-        program = program.linearize()   # so I don't have to worry about double counting diagonals...
         self.program = program
 
         self.chart = {}
@@ -128,16 +127,29 @@ class Solver(BaseSolver):
                 yield (r, v)
 
     def drive_rule(self, r, a, old, Δ):
+        # The semi-naive update.  Subgoal i gets Δ, those before it see `a` with its old value,
+        # and those after it see the new one.  A nonground `a` can match several subgoals that do
+        # not unify with each other, so the test is on the chart item and not on the subgoals.
+        key = canonicalize(a)
         for i, b in enumerate(r.body):    # TODO: use subgoal rule index
             for _ in unify(a, b):
-                bs = list(r.body); bs[i] = Δ   # replace subgoal i with Δ.
-                for v in self.join(bs, self.one):
-                    yield v * self.program.multiple(r)
+                for u in self.join(r.body[:i], self.one, was=(key, old)):
+                    for v in self.join(r.body[i+1:], u * Δ):
+                        yield v * self.program.multiple(r)
 
-    def lookup_vals(self, q):
+    def join(self, xs, value, was=None):
+        self.prefix_firings += 1
+        if len(xs) == 0:
+            yield value
+        else:
+            for v in self.lookup_vals(xs[0], was):
+                yield from self.join(xs[1:], value * v, was)
+
+    def lookup_vals(self, q, was=None):
         """
         Answer query `q` by matching it against the chart,
         returns a stream of bindings to `q` and emits contribs.
+        With `was = (item, value)`, that item is read with that value.
         """
         q = snap(q)
 
@@ -187,6 +199,9 @@ class Solver(BaseSolver):
         else:
             for x, v in self.chart.items():   # XXX: use indexing!!!
                 #assert iswrap(x), x
+                if was is not None and x == was[0]:
+                    v = was[1]
+                    if v == self.zero: continue
                 x = fresh(x)
                 for _ in unify(x, q):
                     yield v
