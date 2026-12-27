@@ -52,7 +52,7 @@ class LCT(TransformedProgram):
                 if self.is_const(y) or self.is_builtin(y):
                     nodes.add(y)      # add to the set of nodes
                 else:
-                    useful_other.append(y)
+                    useful_other.append(fresh(y))     # rename apart from the heads that we compare it to
 
         self._useful_other = useful_other
 
