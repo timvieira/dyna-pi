@@ -1013,7 +1013,6 @@ input/output declarations</summary>\
             data = Program(data, semiring=self.Semiring)
 
         p, data = self._separate_data(data)
-        p = p.linearize()
 
         bound_program = p.magic_templates() if magic else p
 
