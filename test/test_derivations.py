@@ -2,6 +2,7 @@ from arsenal import iterview
 from arsenal.iterextras import take
 from collections import Counter
 
+import pytest
 from dyna import Symbol, Program, Term, Derivation, term
 from dyna.transform.measure import make_smt_measure
 
@@ -467,6 +468,28 @@ def test_builtins1():
     assert len(list(p.sld('f(4)'))) == 1
     assert len(list(p.sld('f(8)'))) == 0
     #print(SLD(Program('goal += X>5.')).user_query('goal'))
+
+
+def test_subgoals_in_another_order():
+    # A derivation is an instance of its rule: the variables have values, and the subgoals can come in another order.
+
+    def check(rule, instance, want):
+        p = Program(rule)
+        [r] = Program(instance)
+        d = Derivation(r, p=p, I=0)
+        assert d.body == Program(want).rules[0].body
+
+    check('goal += a(X) * b(X).', 'goal += b(0) * a(0).', 'goal += a(0) * b(0).')
+    check('goal(Y) += a(X) * b(X,Y).', 'goal(1) += b(0,1) * a(0).', 'goal(1) += a(0) * b(0,1).')
+
+    # three subgoals that change places in a circle
+    check('goal += a(X) * b(X) * c(X).', 'goal += b(0) * c(0) * a(0).', 'goal += a(0) * b(0) * c(0).')
+
+    # more than one order is possible
+    check('goal += a(X) * a(Y) * b(X).', 'goal += b(0) * a(0) * a(0).', 'goal += a(0) * a(0) * b(0).')
+
+    with pytest.raises(AssertionError):
+        Derivation(Program('goal += b(1) * a(0).').rules[0], p=Program('goal += a(X) * b(X).'), I=0)
 
 
 if __name__ == '__main__':
