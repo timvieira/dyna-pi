@@ -138,7 +138,9 @@ class Unfold(TransformedProgram):
 
         for N, r in enumerate(self):
             if N in self.new2def:
-                m_new[N] = m_parent.m[self.i] + m_defs.m[self.new2def[N]]
+                D = self.new2def[N]
+                # a builtin has no defining rule, and evaluating it does not change the derivation's size
+                m_new[N] = m_parent.m[self.i] + (M.Interval(0, 0) if D is None else m_defs.m[D])
             else:
                 m_new[N] = m_parent.m[self.parent.rules.index(r)]
 
@@ -146,6 +148,7 @@ class Unfold(TransformedProgram):
         P = self.i
         safe = m_parent._safe + m_defs._safe
         for (_,D) in self.new2def.items():
+            if D is None: continue
             # don't count the size of the subgoal that we replaced in the unfold action
             extra = M.min_size(self.parent.rules[P].body[:self.j]) + M.min_size(self.parent.rules[P].body[self.j+1:])
             safe.append(

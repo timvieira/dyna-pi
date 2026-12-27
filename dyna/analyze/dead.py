@@ -117,7 +117,9 @@ class ProgramCoarsening:
 
         # coarse-grained hypergraph
         g = Hypergraph()
-        for x in p.inputs.just_heads():
+        # `abbreviate` can declare the builtin `$bound` as an input; builtins have no node
+        input_types = [x for x in p.inputs.just_heads() if not p.is_builtin(x)]
+        for x in input_types:
             for [i] in self.f(x):
                 g.add_edge(i, None)
         for r in p:
@@ -126,7 +128,7 @@ class ProgramCoarsening:
                     g.add_edge(xx, None, *yy)
 
         # the useful coarse-grained items
-        inputs = {i for x in p.inputs.just_heads() for [i] in self.f(x)}
+        inputs = {i for x in input_types for [i] in self.f(x)}
         outputs = {i for x in p.outputs.just_heads() for [i] in self.f(x)}
         self._useful = g.reachability(inputs, outputs)
 
