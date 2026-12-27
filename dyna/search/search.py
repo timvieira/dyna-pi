@@ -75,6 +75,7 @@ class AgendaBasedSearch:
             HOIST=(),
             hoist_share=0.25,
             hoist_depth=1,
+            hoist_limit=10,
             ABBREVIATE=False,
             seed=0,
     ):
@@ -98,6 +99,7 @@ class AgendaBasedSearch:
         self.HOIST = HOIST
         self.hoist_share = hoist_share
         self.hoist_depth = hoist_depth
+        self.hoist_limit = hoist_limit
         self.hoist_time = 0.0
         self.hoist_stats = Counter()
         self._hoists = deque()
@@ -237,7 +239,8 @@ class AgendaBasedSearch:
         """Run the next job in the queue, if there is time for it.
 
         A job may use `need` seconds, and starts only once the queue's share of the running time covers that.  If
-        it times out, it goes back in the queue with twice the time."""
+        it times out, it goes back in the queue with twice the time, up to `hoist_limit` seconds.  After that it is
+        dropped and counted in `hoist_stats['dropped']`: a job need not terminate, and the search must."""
         if not self._hoists: return
         depth, jobs, need = self._hoists[0]
         if self.agenda and self.hoist_time + need > self.hoist_share * (time() - self._start_time): return
@@ -253,7 +256,10 @@ class AgendaBasedSearch:
             except timelimit.Timeout:
                 q = None
                 self.hoist_stats['timeout'] += 1
-                self._hoists.append((depth, iter([job]), 2*need))
+                if need < self.hoist_limit:
+                    self._hoists.append((depth, iter([job]), min(2*need, self.hoist_limit)))
+                else:
+                    self.hoist_stats['dropped'] += 1
             if q is not None and q not in self._hoisted:
                 self._hoisted.add(q)
                 self.hoist_stats['added'] += 1

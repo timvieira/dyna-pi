@@ -71,6 +71,24 @@ def test_search_tries_hoists():
     assert g._best.prune().degree == 2
 
 
+def test_search_ends_when_a_hoist_never_does():
+    p = Program("""
+    goal += f(X) * g(X).
+    inputs: f(_); g(_).
+    outputs: goal.
+    """)
+
+    def endless():
+        while True: pass
+
+    s = p.optimizer(HOIST=('slash',), hoist_limit=0.3)
+    s._hoists.append((1, iter([endless]), 0.1))
+    assert list(s.run_agenda(1000))         # used to retry forever
+    assert not s._hoists
+    assert s.hoist_stats['timeout'] == 3    # 0.1, 0.2 and 0.3 seconds
+    assert s.hoist_stats['dropped'] == 1
+
+
 def test_slash_other_items_with_shared_variables():
     # Regression: the head pda([X|Rest],K) and the subgoal pda(Rest,J) of one rule share `Rest`.  Without renaming
     # them apart they do not unify, and Slash and LCT lost the derivations that pass through $other(pda(...)).
