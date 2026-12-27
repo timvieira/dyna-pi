@@ -79,7 +79,14 @@ class Abbreviate(TransformedProgram):
 
                 if body_closure is None: continue
 
+                # The type of the item that this rule derives.  Copy it now because the lookup
+                # below unifies `r.head` with each candidate, which can equate free variables:
+                # afterwards, f(X,Y) with X and Y free looks just like f(X,X) with X free.
+                head_type = fresh(Rule(r.head, *body_closure.body))
+
                 for tt in self.types.chart.lookup(r.head):
+
+                    if self.types.rewrites.disjoint(head_type, self.types.chart.rules[tt.i]): continue
 
                     t_head = self.types.rewrites(Rule(r.head, *tt.body, *body_closure.body), ALLOW_FREE_MERGE=False)
                     #t_head = self.types.rewrites(Rule(r.head, *tt.body, *body_closure.body), ALLOW_FREE_MERGE=True)
