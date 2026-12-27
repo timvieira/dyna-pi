@@ -163,13 +163,12 @@ class Rule(Term):
             #[foo] = t.unfold(0,defs=Program([r]))
             #safe = foo.same(self)
 
-            # Safety check: variable-locality condition. Folds should not
-            # bind r-locals and should not introduce variables (it would
-            # messing up the multiplicity).
-            V_inside = term_vars(R.body) - term_vars(R.head)
-            V_outside = term_vars(self.head) | term_vars(rest)
-
-            if V_inside.isdisjoint(V_outside):
+            # Safety check: variable-locality condition.  `r` sums over its
+            # locals, so the fold must drop exactly those: `subst` has to pair
+            # them one-to-one with the variables that are in `self` but not in `t`.
+            summed = term_vars(r.body) - term_vars(r.head)
+            dropped = term_vars(self) - term_vars(t)
+            if len(summed) == len(dropped) and set(map(subst, summed)) == set(dropped):
                 folds.add(t)
 
         return folds
