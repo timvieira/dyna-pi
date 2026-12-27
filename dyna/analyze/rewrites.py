@@ -25,6 +25,20 @@ DEBUG = 0
 STOP_ON_ERROR = False
 
 
+def equal_vars(X, bindings):
+    "The variables that the equations in `bindings` make equal to `X`, directly or through others; includes `X`."
+    reached = {X}
+    agenda = [X]
+    while agenda:
+        Y = agenda.pop()
+        for [_, A, B] in bindings:
+            for Z, W in [(A, B), (B, A)]:
+                if Z == Y and is_var(W) and W not in reached:
+                    reached.add(W)
+                    agenda.append(W)
+    return reached
+
+
 class Rewrites:
 
     def __init__(self, rules):
@@ -114,7 +128,7 @@ class Rewrites:
                 if free_vars & got_bound: return
 
                 # We have a problem if there is more than 1 variable equal to `X`.
-                if any(sum((X == A or X == B) for [_,A,B] in cp.bindings) > 1 for X in free_vars):
+                if any(len(equal_vars(X, cp.bindings)) > 2 for X in free_vars):
                     return
 
                 if not all((y.fn == '$free' or X not in term_vars(y)) for y in chart for X in free_vars):
