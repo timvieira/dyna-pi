@@ -1,5 +1,5 @@
 from collections import Counter
-from dyna.term import Term, term_vars, canonicalize, fresh, snap, Var, Product, Subst, FAIL, is_var
+from dyna.term import Term, term_vars, canonicalize, fresh, snap, Var, Product, Subst, FAIL
 
 from functools import cached_property, lru_cache
 from dyna.util import FrozenBag, OrderedSet
@@ -163,18 +163,12 @@ class Rule(Term):
             #[foo] = t.unfold(0,defs=Program([r]))
             #safe = foo.same(self)
 
-            # Safety check: variable-locality condition. Folds should not
-            # bind r-locals and should not introduce variables (it would
-            # messing up the multiplicity).  `r` sums over its locals
-            # independently of everything else, so each must match a variable of
-            # its own.  Look at what each local of `r` matched: in `R`, a local
-            # that was bound to a constant or to a head variable is gone.
-            V_inside = [subst(v) for v in term_vars(r.body) - term_vars(r.head)]
-            V_outside = term_vars(self.head) | term_vars(rest) | term_vars(R.head)
-
-            if (all(is_var(v) for v in V_inside)
-                and len(set(V_inside)) == len(V_inside)
-                and V_outside.isdisjoint(V_inside)):
+            # Safety check: variable-locality condition.  `r` sums over its
+            # locals, so the fold must drop exactly those: `subst` has to pair
+            # them one-to-one with the variables that are in `self` but not in `t`.
+            summed = term_vars(r.body) - term_vars(r.head)
+            dropped = term_vars(self) - term_vars(t)
+            if len(summed) == len(dropped) and set(map(subst, summed)) == set(dropped):
                 folds.add(t)
 
         return folds
