@@ -1030,6 +1030,9 @@ input/output declarations</summary>\
         s1(budget=budget, throw=False)
 
         def deps(x):
+            # `x` is canonical, and canonical variables are shared by all canonical
+            # items.  Binding one below would also bind it in the chart of `s1`.
+            x = fresh(x)
             # Materialize so that lookup's unify scopes close before tarjan
             # reads the result — otherwise transitive bindings on `x` mutate
             # tarjan's dict-key hash mid-walk.
