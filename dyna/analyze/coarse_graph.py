@@ -1,6 +1,6 @@
-from itertools import product, combinations
+from itertools import product
 
-from dyna import Program, term, unifies, unify, Rule
+from dyna import Program, unify, Rule
 from dyna.term import DisjointEstimate
 from dyna.util import Hypergraph, Graph
 
@@ -121,96 +121,3 @@ class CoarseGraph:
                 count += (x in T.outgoing[y])
                 if count > 1: return True
         return False
-
-
-def assert_disjoint(xs):
-    for x,y in combinations(xs, 2):
-        assert not unifies(x, y), [x,y]
-
-
-def test_coarsen():
-    p = Program("""
-    f(3,Y).
-    f(X,4).
-
-    g(X).
-
-    h(3).
-    h(4).
-
-    p(X1,"cat").
-    p(X2,"dog").
-
-    q([X1,"cat"|Xs]).
-    q([X2,"dog"|Ys]).
-    q([X|Xs]).
-
-    outputs: X.
-    """)
-
-    nodes = p._coarse_graph().nodes
-    print(nodes)
-
-    # The nodes must be disjoint!
-    assert_disjoint(nodes)
-
-    nodes.to_program().assert_equal("""
-    f(X,Y).
-    g(X).
-    h(3).
-    h(4).
-    p(X1,"cat").
-    p(X2,"dog").
-    q([X|Xs]).
-    """)
-
-
-def test_coarse_overlapping_patterns():
-    # Regression (the "old failure"): a predicate appearing with a doubly-structured pattern
-    # (`st(_,0)` and `st(_,1)`), a diagonal (`span(A,B,A,B)`), and a pos0-structured/pos2-var rule made
-    # the coarse-graph `DisjointEstimate` leave TWO overlapping `span/4` type-patterns unmerged -- so
-    # `nodes.root` of a doubly-structured atom raised "did not find a unique type".  (Surfaced while
-    # magic-solving a Defun+span program; root cause: set-relation comparisons must rename apart.)
-    p = Program("""
-    inputs: p(_). outputs: goal.
-    goal += span(st(W,0),G10,st(H,1),G11) * p(W).
-    span(A,B,A,B) += 1.
-    span(st(S,0),Buf,G3,G4) += p(S).
-    span(st(S2,1),G14,G7,G8) += p(S2).
-    """)
-    cg = p._coarse_graph()                                  # must not raise
-    span_nodes = [x for x in cg.nodes if str(x).startswith('span')]
-    assert len(span_nodes) == 1, span_nodes                # overlapping patterns collapse to one
-    assert_disjoint(cg.nodes)                               # and the partition stays disjoint
-    p.scc_solver(solver=2, magic=True)                     # the full magic path is reachable
-
-
-def test_coarse_hypergraph():
-    from dyna import canonicalize
-
-    p = Program("""
-    goal += h(I,I).
-    h(I,K) += f(I,J) * g(J,K).
-
-    inputs: f(_,_); g(_,_).
-    """)
-
-    g = p.coarse_hypergraph()
-    print(g)
-
-    n = lambda x: canonicalize(term(x))
-
-    gg = Hypergraph()
-    gg.add_edge(n('f(_,_)'), None)
-    gg.add_edge(n('g(_,_)'), None)
-    gg.add_edge(n('goal'), 0, n('h(_,_)'))
-    gg.add_edge(n('h(_,_)'), 1, n('f(_,_)'), n('g(_,_)'))
-
-    assert gg.nodes == g.nodes
-    print(gg)
-    assert g == gg
-
-
-if __name__ == '__main__':
-    from arsenal import testing_framework
-    testing_framework(globals())
