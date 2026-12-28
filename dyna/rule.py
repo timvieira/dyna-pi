@@ -14,7 +14,9 @@ def fn(x): return x.fn if isinstance(x, Term) else x
 #    return Term(x.fn, x.arity) if isinstance(x, Term) else Term("$const", x)
 def term_signature(x):
     # Need to wrap constants in term to use the right comparison operation...
-    return canonicalize(x) if isinstance(x, Term) else Term("$const", x)
+    # A variable can be a factor too, as in `goal += f(X) * X`.  Which variable it is does not show here; `Rule.same` checks.
+    x = snap(x)
+    return canonicalize(x) if isinstance(x, (Term, Var)) else Term("$const", x)
 
 
 def is_const(x):

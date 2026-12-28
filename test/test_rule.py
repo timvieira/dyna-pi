@@ -270,6 +270,20 @@ def test_folds_by_local_variables():
     folds('goal += p(X,X).', 'h += p(U,V).').assert_equal('')
 
 
+def test_equality_with_a_variable_as_a_factor():
+    "The name of a variable does not matter, also when the variable is a factor itself."
+    def equal(x, y):
+        p, q = Program(x), Program(y)
+        assert (p == q) == (q == p) == p.rules[0].same(q.rules[0])
+        return p == q
+    assert equal('goal += f(X) * X.', 'goal += f(Y) * Y.')
+    assert equal('goal += g(X,Y) * X.', 'goal += B * g(B,A).')
+    assert equal('h(X) += X * X.', 'h(Y) += Y * Y.')
+    assert not equal('goal += g(X,Y) * X.', 'goal += g(X,Y) * Y.')
+    assert not equal('goal += f(X) * X.', 'goal += f(X) * 2.')
+    assert not equal('goal += f(X) * X.', 'goal += f(X) * X * X.')
+    assert not equal('goal += g(X,Y) * X * Y.', 'goal += g(X,Y) * X * X.')
+
 
 if __name__ == '__main__':
     from arsenal.testing_framework import testing_framework
