@@ -15,7 +15,7 @@ from dyna import (
     unify, fresh, is_ground, Term, snap
 )
 from dyna.dom import is_dom
-from dyna.execute.base import BaseSolver
+from dyna.execute.base import BaseSolver, tupleone
 from dyna.builtin import cmps
 
 
@@ -40,6 +40,9 @@ class Solver(BaseSolver):
         self.pushes = 0
 
         super().__init__(rules)
+
+        # The chart is ground, so only the built-ins can leave a variable without a value.
+        self.with_builtins = {id(r) for r in self.program if any(map(self.program.is_builtin, r.body))}
 
         # index from driver (functor-airity) to a sequence of rule id and subgoal pairs.
         self.ix_drivers = defaultdict(list)
@@ -102,18 +105,14 @@ class Solver(BaseSolver):
                 c = self.one
                 for j, z in enumerate(s.body):   # XXX: better to reuse prefix products or binarize
                     if j < i and z == a:
-                        x = old
+                        c *= old
                     elif i == j:
-                        x = Δ
+                        c *= Δ
                     else:
-                        x = P[j]
-                    if x == self.zero: break     # nothing, also if another factor is infinite
-                    c *= x
-                else:
-                    if any(map(self.program.is_builtin, s.body)):
-                        # The chart is ground, so only the built-ins can leave a variable without a value.
-                        c = self.times(c, self.program.multiple(s))
-                    self.update(s.head, c)
+                        c *= P[j]
+                if id(s) in self.with_builtins:
+                    c *= self.program.multiple(s)
+                self.update(s.head, c)
         return self
 
     def drive_rules(self, a, old, Δ):
@@ -123,18 +122,9 @@ class Solver(BaseSolver):
             b = r.body[k]
             for _ in unify(a, b):
                 if self.debug > 0: print(colors.render(colors.dark.magenta % f'# drive ({k}):  {r}'))
-                for P in self.join_values(r.body):
+                for P in self.join(r.body, tupleone):
                     if self.debug > 0: print(colors.render(colors.magenta % f'> ground ({k}): {r}'))
                     yield k, r, P
-
-    def join_values(self, xs, values=()):
-        "Like `join`, but emits the value of each subgoal instead of their product."
-        self.prefix_firings += 1
-        if len(xs) == 0:
-            yield values
-        else:
-            for v in self.lookup_vals(xs[0]):
-                yield from self.join_values(xs[1:], (*values, v))
 
     def lookup_vals(self, q):
         q = snap(q)   # recurse on q.value if bound

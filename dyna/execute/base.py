@@ -1,7 +1,10 @@
-from dyna import Program, Rule, term, fresh
+from dyna import Program, Rule, term, fresh, Product
 from dyna.builtin import Builtins
 from arsenal.robust import timelimit, Timeout
 from semirings import Float
+
+
+tupleone = Product()
 
 
 class BaseSolver:
@@ -106,17 +109,13 @@ class BaseSolver:
             yield value
         else:
             for v in self.lookup_vals(xs[0]):
-                yield from self.join(xs[1:], self.times(value, v))
+                yield from self.join(xs[1:], value * v)
 
     def ground_out_rule(self, r):
         "Ground out the rule `r` against the current chart."
         assert isinstance(r, Rule), r
         for value in self.join(r.body, self.one):
-            yield self.times(value, self.program.multiple(r))
-
-    def times(self, x, y):
-        "Zero times anything is zero, also if that is infinite (for floats, `0 * inf` is `nan`)."
-        return self.zero if x == self.zero or y == self.zero else x * y
+            yield value * self.program.multiple(r)
 
     def init_rule(self, r):
         "Ground out the rule `r` against the current memo table."
