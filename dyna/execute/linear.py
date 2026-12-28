@@ -1,131 +1,57 @@
-import numpy as np
-from arsenal import Integerizer, colors
-from dyna import TransformedProgram, Rule, Term, term_vars, canonicalize
+"""
+Solve linearly recursive programs, i.e., systems of equations x = A x + b.
+"""
+from semirings.graph import WeightedGraph
+
+from dyna import Program, TransformedProgram, Rule, SolverLimitation, canonicalize, fresh, unify
 
 
-def kleene(A, semiring, reflexive=True):
+class LinearSolve(TransformedProgram):
     """
-    Solve B = I + A B for B given a weighted binary relation A in semiring^{N
-    \times N} where N is the relation's domain.
+    The solution of a program with at most one subgoal per rule, not counting constants and built-ins.
 
-    Equivalent to reflexive+transitive closure of a weighted binary relation
-    (i.e., matrix).  If `reflexive=False`, it will return the transitive
-    closure.
+    The unknowns are the items, i.e., the heads that the rules derive.  An item may have variables, and
+    several items can match one subgoal: `f(3)` matches both `f(3)` and `f(X)`, and its value is the sum.
+    So an equation has to name the items, and not the subgoal:
+
+        goal += f(3).   f(3) += 5.   f(X) += 7.           goal = 1*f(3) + 1*f(X)
     """
-    # initialization
-    [N,_] = A.shape; zero = semiring.zero; one = semiring.one
-    new = A.copy(); old = A.copy()
-    for j in range(N):
-        new[:,:] = zero
-        sjj = semiring.star(old[j,j])
-        for i in range(N):
-            for k in range(N):
-                # i ➙ j ⇝ j ➙ k
-                new[i,k] = old[i,k] + old[i,j] * sjj * old[j,k]
-        old, new = new, old   # swap to repurpose space
-    if reflexive:  # post processing fix-up: add the identity matrix
-        for i in range(N): old[i,i] += one
-    return old
-
-
-class kleene_linsolve(TransformedProgram):
 
     def __init__(self, p):
+        self.A = WeightedGraph(p.Semiring)
+        self.b = p.Semiring.chart()
 
-        # First, we estimate the support of the program. Note that this is
-        # faster than solving the program because it runs in the boolean
-        # semiring where cycles do not slow us down.
-        rules = p.evaluate_dom()
-        b = rules.booleanize()
-        bsol = b.agenda()
+        start = []; rules = []       # rules without a subgoal; the others, with their subgoal and the rest
+        for r in p.fresh():
+            subgoals = [x for x in r.body if not p.is_const(x) and not p.is_builtin(x)]
+            if len(subgoals) > 1: raise SolverLimitation(f'not linear: {r}')
+            if subgoals: rules.append((r, subgoals[0], [x for x in r.body if x is not subgoals[0]]))
+            else:        start.append(r)
 
-        # TODO: We need to be more careful about cases where the rule doesn't
-        # come to ground.  I'm not entirely sure how to get a finite linear
-        # system, but I think it should be possible.  In the worst case, we can
-        # use inst-based specialization to eliminate the variables.  So what
-        # ever that is doing is probably what we need to do.
+        # Find the items, and the equations on the way.
+        agenda = []
+        def found(x):
+            if x not in self.A.N:
+                self.A.N.add(x)
+                agenda.append(x)
+        for r in start:
+            for x, c in self.coefficients(p, r):
+                self.b[x] += c
+                found(x)
+        while agenda:
+            y = agenda.pop()
+            for r, subgoal, rest in rules:
+                for _ in unify(subgoal, fresh(y)):
+                    for x, c in self.coefficients(p, r.derive(r.head, *rest)):
+                        found(x)
+                        self.A.edge(x, y, c)
 
-        M = p.Semiring.chart()
-        V = p.Semiring.chart()
+        sol = self.A.solve_right(self.b)
+        super().__init__('linear-solve', p, [Rule(x, v) for x, v in sol.items()])
 
-        # The following two loops instantiate p's rules according to the
-        # estimated support in `bsol`.
-        for r in rules:
-            for _ in bsol[r.body]:
-
-                # Below, we extract <= 1 variable and fold coefficients
-                vs = []
-                coeff = p.Semiring.one
-                for b in r.body:          # XXX: assumes commutativity - better to check!
-                    if p.is_const(b):
-                        coeff *= b
-                    else:
-                        vs.append(b)
-                assert len(vs) <= 1
-
-                if len(vs) == 0:
-                    V[canonicalize(r.head)] += coeff
-
-                else:
-                    [var] = vs
-
-                    [h, v] = canonicalize(Term('tmp', r.head, var)).args
-
-                    if len(term_vars(v) - term_vars(h)) > 0:
-                        #print('warning dropped variable')
-                        #print(h, '+=', v)
-                        coeff = coeff * p.Semiring.multiple(float('inf'))
-
-                    M[h, v] += coeff
-
-
-        pack = pack_arrays(M, V, p.Semiring)
-        self.arrays = pack
-
-        #print(p)
-        #print(pack)
-
-        sol = kleene(pack.MM, p.Semiring) @ pack.VV
-
-        Sol = [Rule(x, sol[i]) for i,x in enumerate(pack.ix)]
-
-        super().__init__('linear-solve', p, Sol)
-
-
-# TODO: Cut out the conversion to arrays, just work with charts
-class pack_arrays:
-    def __init__(self, M, V, Semiring):
-        # pack everything into arrays
-
-        # determine the alphabet
-        ix = Integerizer()
-        for i,j in M:
-            ix(i); ix(j)
-        for i in V:
-            ix(i)
-
-        MM = np.full((len(ix), len(ix)), Semiring.zero)
-        for i,j in M:
-            MM[ix(i), ix(j)] = M[i,j]
-
-        VV = np.full(len(ix), Semiring.zero)
-        for i in V:
-            VV[ix(i)] = V[i]
-
-        self.XX = np.array(list(ix))
-        self.MM = MM
-        self.VV = VV
-        self.ix = ix
-
-        self.Semiring = Semiring
-
-    def __repr__(self):
-        lines = ['Linear Equations {']
-        for i,x in enumerate(self.ix):
-            lin = ' + '.join(f'{colors.magenta % self.MM[i,j]}⋅{y}' for j,y in enumerate(self.ix) if self.MM[i,j] != self.Semiring.zero)
-            if lin:
-                lines.append(f'  {x} == {colors.magenta % self.VV[i]} + {lin}')
-            else:
-                lines.append(f'  {x} == {colors.magenta % self.VV[i]}')
-        lines.append('}')
-        return '\n'.join(lines)
+    def coefficients(self, p, r):
+        "The items that `r` derives, with their coefficients.  It has only constants and built-ins left."
+        for q in Program([r], inputs='', outputs='', semiring=p.semiring).run_builtins():
+            if not q.is_const(): raise SolverLimitation(f'cannot evaluate the built-ins in {r}')
+            [c] = q.body
+            yield canonicalize(q.head), c

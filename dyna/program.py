@@ -841,9 +841,9 @@ input/output declarations</summary>\
         self.user_query(query).assert_equal(want, **kwargs)
 
     def solve_linear(self):
-        "Linear solve for linearly recursive programs (Kleene)."
-        from dyna.execute.linear import kleene_linsolve
-        return kleene_linsolve(self)
+        "Linear solve for linearly recursive programs."
+        from dyna.execute.linear import LinearSolve
+        return LinearSolve(self)
 
     def solver(self, **kwargs):
         "Forward chaining for range-restricted, finite-support programs."
@@ -1163,9 +1163,10 @@ input/output declarations</summary>\
     def _newton(self):
         # empty
         chart = Program(semiring=self.semiring)
+        # The recursive subgoals.  Constants and built-ins are only coefficients.
+        def subgoals(r): return [k for k, y in enumerate(r.body) if not self.is_const(y) and not self.is_builtin(y)]
         # initialize with dim<=1 derivations
-        change_p = Program([r for r in self if r.is_const() or r.is_linear()],
-                           inputs='', outputs='', semiring=self.semiring, has_builtins=False)
+        change_p = Program([r for r in self if len(subgoals(r)) <= 1], inputs='', outputs='', semiring=self.semiring)
         t = 0
         while True:
             t += 1
@@ -1173,17 +1174,14 @@ input/output declarations</summary>\
             next_chart = (chart + change).constant_folding()
             yield (t, chart, change_p, change, next_chart)
             # Linearized program
-            next_change_p = Program(semiring=self.semiring, has_builtins=False)
+            next_change_p = Program(semiring=self.semiring)
             for r in self:
-                x = r.head; ys = r.body; K = len(ys)
+                x = r.head; ys = r.body
                 # recursive case
-                for k in range(K):
-                    if self.is_const(ys[k]): continue
+                for k in subgoals(r):
                     next_change_p[x] = next_chart[ys[:k]] * Constant(ys[k], ys[k]) * next_chart[ys[k+1:]]
                 # base case
-                for i,j in combinations(range(K), 2):
-                    if self.is_const(ys[i]) or self.is_const(ys[j]): continue
-                    assert i < j
+                for i,j in combinations(subgoals(r), 2):
                     next_change_p[x] = next_chart[ys[:i]] * change[ys[i]] * chart[ys[i+1:j]] * change[ys[j]] * chart[ys[j+1:]]
             chart = next_chart
             change_p = next_change_p
@@ -1281,7 +1279,7 @@ input/output declarations</summary>\
         if not isinstance(xs, tuple):
             return ResultStream(self.lookup_vals, xs)
         elif len(xs) == 0:
-            return Constant(self.Semiring.one)
+            return Constant(Product())      # like the other streams, a product of factors and not a value
         elif len(xs) == 1:   # special case to avoid extra semiones
             return self[xs[0]]
         else:
@@ -1479,10 +1477,6 @@ input/output declarations</summary>\
     #___________________________________________________________________________
     # Constant folding, running builtins, constraint propagation
 
-    def evaluate_dom(self):
-        "Replace `$dom` by its value.  For algorithms that treat every subgoal as an unknown."
-        return self.spawn([evaluate_dom(r, self.Semiring) for r in self])
-
     def constant_folding(self):
         """Fold constants within each rule's body, drop rules whose
         constant body folds to zero, and merge rules with constant RHSs
@@ -1562,7 +1556,7 @@ input/output declarations</summary>\
                         yield v * vs
             else:
                 for vs in self._run_builtins(ys[1:]):
-                    yield ys[0] * vs
+                    yield ys[:1] * vs      # not `ys[0] * vs`: a semiring value would try to multiply
 
     #def rewrites(self, rewrites):
     #    "Apply rewrites to the bodies of all rules in this program."
@@ -1990,6 +1984,7 @@ input/output declarations</summary>\
             `V = T(V1, ..., Vn)` / `V = V'` / `V = constant`."""
             if not isinstance(y, Term):
                 return False
+            if y.fn == '$not_matches': return True       # its first argument is a pattern, and not a value
             if y.fn == '=' and len(y.args) == 2:
                 v, rhs = y.args
                 if not isinstance(v, Var):
