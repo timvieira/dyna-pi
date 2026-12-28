@@ -285,6 +285,21 @@ def test_equality_chain():
     """)
 
 
+def test_prune_fast_after_abbreviate():
+    # `abbreviate` can declare the builtin `$bound` as an input, and builtins have no node in the coarse graph
+    p = Program("""
+    p(X,X) += 1.
+    p(X,Y) += p(X,Z) * e(Z,Y).
+    goal += p(X,Y) * s(X).
+    inputs: e(_,_); s(_).
+    outputs: goal.
+    """).abbreviate()
+    assert any(x.fn == '$bound' for x in p.inputs.just_heads())
+    data = 'e(0,1) += 2. e(1,2) += 3. s(0) += 1.'
+    # paths from 0: 1 + 2 + 2*3
+    (p.prune_fast() + Program(data)).solve().user_query('goal').assert_equal('goal += 9.')
+
+
 if __name__ == '__main__':
     from arsenal.testing_framework import testing_framework
     testing_framework(globals())

@@ -872,6 +872,16 @@ def test_sp_mapping():
         assert mdq.lo <= mdp.lo <= mdp.hi <= mdq.hi
 
 
+def test_unfold_a_builtin():
+    # A builtin has no defining rule, so its unfold has no clause measure to look up.
+    p = Program("""
+    goal += f(X) * (X = Y) * g(Y).
+    inputs: f(_); g(_).
+    outputs: goal.
+    """)
+    assert p.unfold(0, 1).safe_by_smt
+
+
 if __name__ == '__main__':
     from arsenal import testing_framework
     testing_framework(globals())
