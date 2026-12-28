@@ -602,59 +602,21 @@ def fresh(z, nice_name=True):
 #______________________________________________________________________________
 # Anti-unification
 
-def generalizer(t1, t2, s1=Ellipsis, s2=Ellipsis):
-    "Anti-unification algorithm"
+def generalizer(t1, t2, pairs=None):
+    """The most specific term that covers both `t1` and `t2` (anti-unification; Plotkin, 1970).
 
-    if s1 is Ellipsis: s1 = {}
-    if s2 is Ellipsis: s2 = {}
+    There is one variable for each pair of subterms that disagree.  Pass a dictionary as `pairs` to
+    see them, or to generalize several terms with the same variables."""
+    if pairs is None: pairs = {}
 
     def traverse(x, y):
-
         if x == y:
             return x
-
-        elif isinstance(x, Var):   # x != y and x is a variable
-
-            if x.occurs_check(y):
-                if x not in s1:
-                    s1[x] = Var()
-                return s1[x]
-
-            if x in s1:             # already have an subst for `x`, it must match.
-                if s1[x] != y:
-                    s1[x] = Var()
-                    return s1[x]
-            else:
-                s1[x] = y            # Note: we do *not* need to copy `s`.
-            return x
-
-        elif isinstance(y, Var):   # x != y, x is not a variable, y is a variable
-
-            if y.occurs_check(x):
-                if y not in s2: s2[y] = Var()
-                return s2[y]
-
-            if y in s2:
-                if s2[y] != x:
-                    s2[y] = Var()
-                    return s2[y]
-            else:
-                s2[y] = x            # Note: we do *not* need to copy `s`.
-            return y
-
-        elif isinstance(x, Term) and isinstance(y, Term) and len(x) == len(y) and x.fn == y.fn:
+        if isinstance(x, Term) and isinstance(y, Term) and len(x) == len(y) and x.fn == y.fn:
             return Term(*(traverse(a, b) for a, b in zip(x, y)))
-
-        else:
-            if x in s1:
-                return s1[x]
-            if y in s2:
-                return s2[y]
-
-            z = Var()
-            s1[x] = z
-            s2[y] = z
-            return z
+        if (x, y) not in pairs:
+            pairs[x, y] = Var()
+        return pairs[x, y]
 
     return traverse(t1, t2)
 

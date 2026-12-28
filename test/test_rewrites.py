@@ -174,6 +174,31 @@ def test_anti_unifier():
     assert test.fail == 0
 
 
+def test_anti_unifier_relations():
+    # Constraints with several arguments, and a functional dependency.
+    rewrites = Rewrites("""
+    Y=Y1 :- e(X,Y), e(X,Y1).
+    n(X) :- pos(X).
+    n(X) :- neg(X).
+    """)
+
+    def test(r, s, want):
+        [r, s, want] = [Program(x).rules[0] for x in (r, s, want)]
+        for a, b in [(r, s), (s, r)]:
+            have = rewrites.anti_unifier(a, b)
+            assert have.same(want), [have, want]
+
+    # neither side has a variable for each argument of the common constraint
+    test("p(X,X,W) :- u(X,X,W).", "p(A,B,B) :- u(A,B,B).", "p(P,Q,R) :- u(P,Q,R).")
+
+    # what the two sides have in common follows only by propagation
+    test("p(X) :- pos(X).", "p(X) :- neg(X).", "p(X) :- n(X).")
+
+    # the functional dependency makes the arguments equal; this used to recurse forever
+    test("p(X,Y) :- e(K,X), e(K,Y).", "p(X,X) :- n(X).", "p(X,X).")
+    test("p(X,Y) :- e(X,Y).", "p(X,X) :- e(X,X).", "p(X,Y) :- e(X,Y).")
+
+
 def test_basic_covers():
 
     test = CoverTester()
