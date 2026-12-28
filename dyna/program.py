@@ -1492,7 +1492,9 @@ input/output declarations</summary>\
         C = self.Semiring.one; xs = []
         for x in r.body:
             if self.is_const(x):
-                C *= deref(x)     # Note: `deref` here in case a subgoal was a bare variable
+                x = deref(x)      # Note: `deref` here in case a subgoal was a bare variable
+                if x == self.Semiring.zero: return      # also if another constant is infinite
+                C *= x
             else:
                 xs.append(x)
         if self.Semiring.metric(C, self.Semiring.zero) <= 1e-7:  # drop the rule
