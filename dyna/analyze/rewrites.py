@@ -84,7 +84,10 @@ class Rewrites:
         chart = cp(R.body)
         if chart is None: return
 
-        subst = Subst({x: y for _,x,y in cp.bindings})
+        # Unify, as the equations can go in a circle: a functional dependency derives both X=Y and Y=X.
+        subst = Subst()
+        for [_, x, y] in cp.bindings:
+            if subst.mgu(x, y) is Subst.FAIL: return
         chart = {subst(x) for x in chart if isinstance(x, Term) and x.fn != '='}
 
         assert all(isinstance(x, Term) for x in chart)
@@ -220,12 +223,27 @@ class Rewrites:
                 return p.spawn(tmp)
 
     def anti_unifier(self, r, s):
-        "Return a simple type `t` such that `t ⊇ r and t ⊇ s` if `r` and `s` might overlap."
+        """Return the most specific simple type `t` such that `t ⊇ r and t ⊇ s`.
+
+        The head is the most specific generalization of the heads: a variable for each pair of subterms
+        that disagree.  The body has the constraints on these variables that both `r` and `s` entail.
+
+        So `t` is the product of `r` and `s`, seen as conjunctive queries, after propagation.  Two limits:
+        constraints on local variables are dropped, as everywhere in the type analysis, and entailment is
+        only as good as `covers`, which can build up a constraint from its parts only for `ks` and `ws`."""
 
         r = fresh(r)
         s = fresh(s)
 
-        new_head = generalizer(r.head, s.head)
+        # Constraints can imply equations (e.g., functional dependencies), which the heads must show.
+        r1 = self(r, USE_INSTS=False)
+        s1 = self(s, USE_INSTS=False)
+        if r1 is None: return s
+        if s1 is None: return r
+        r, s = r1, s1
+
+        pairs = {}
+        new_head = generalizer(r.head, s.head, pairs)
         head_vars = term_vars(new_head)
 
         # Propagate each body onto the shared generalized head.
@@ -237,24 +255,31 @@ class Rewrites:
         if R is None: return s
         if S is None: return r
 
-        # Candidates are the propagated constraints expressed purely over the
-        # generalized head's variables.  A candidate belongs in the anti-unifier
-        # iff it is entailed by *both* r and s.  We test entailment with
-        # `covers` rather than by intersecting the two charts directly: the
-        # latter matches constraints by exact term equality and so drops a
-        # constraint such as r's `ks(Xs)` whenever s states the equivalent fact
-        # in a different shape (e.g. `k(Y2), ks(Ys)` for the tail `[Y2|Ys]`).
-        # Because every constraint of r passes this test when r ⊇ s, the result
-        # is then equivalent to r (and symmetrically for s ⊇ r).
-        candidates = {
-            x for x in set(R) | set(S)
-            if isinstance(x, Term)
-            and x.fn not in {'=', '$bound', '$free'}
-            and len(term_vars(x)) > 0         # drop ground, existential constraints (i.e., assume they succeed)
-            and term_vars(x) <= head_vars     # keep only head-connected constraints
+        def useful(x):
+            return (
+                isinstance(x, Term)
+                and x.fn not in {'=', '$bound', '$free'}
+                and len(term_vars(x)) > 0     # drop ground, existential constraints (i.e., assume they succeed)
+                and term_vars(x) <= head_vars # keep only head-connected constraints
+            )
+
+        # A constraint belongs in the anti-unifier iff *both* r and s entail it.  There are two ways to
+        # find them.
+        #
+        # 1. Generalize a constraint of r with one of s, using the variables of the head.  Both entail the
+        #    result.  When both sides repeat a variable, but in different places, this is the only way to
+        #    see it; e.g., `e(P,Q,R)` for `p(X,X,W) :- e(X,X,W)` and `p(A,B,B) :- e(A,B,B)`.
+        body = {
+            x for x in (
+                generalizer(a, b, pairs) for a in r.body for b in s.body
+                if isinstance(a, Term) and isinstance(b, Term) and a.fn == b.fn and len(a) == len(b)
+            ) if useful(x)
         }
 
-        body = {
+        # 2. One side may state it in a different shape (e.g., `k(Y2), ks(Ys)` for `ks([Y2|Ys])`).  So we
+        #    test each constraint that propagation finds on the head's variables.
+        candidates = {x for x in set(R) | set(S) if useful(x)} - body
+        body |= {
             A for A in candidates
             if self.covers(Rule(new_head, A), r) and self.covers(Rule(new_head, A), s)
         }
@@ -267,7 +292,7 @@ class Rewrites:
             print(colors.orange % '= ANTI-UNIFIER ====')
             print('r=', r)
             print('s=', s)
-            for A in candidates:
+            for A in candidates | body:
                 kept = A in body
                 print('  ', colors.mark(kept), A)
             print(colors.orange % 'FINAL', t)
