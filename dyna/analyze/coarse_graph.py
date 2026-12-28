@@ -185,6 +185,21 @@ def test_coarse_overlapping_patterns():
     p.scc_solver(solver=2, magic=True)                     # the full magic path is reachable
 
 
+def test_coarse_overlap_after_merge():
+    # `q([X],Z)` overlaps with `q(X,X)` only, but merging the two gives `q(A,B)`, which overlaps with
+    # `q(f(z),[Z|X])` too.  This used to raise "did not find a unique type".
+    p = Program("""
+    inputs: w(_). outputs: goal.
+    q(X,X) += w(X).
+    q(f(z),[Z|X]) += 1.
+    goal += q([X],Z).
+    """)
+    assert_disjoint(p._coarse_graph().nodes)
+    for magic in [False, True]:
+        s = p.scc_solver(data='w([a]) += 3. w(a) += 5.', solver=2, magic=magic)
+        s.user_query('goal').assert_equal('goal += 3.')
+
+
 def test_coarse_hypergraph():
     from dyna import canonicalize
 
