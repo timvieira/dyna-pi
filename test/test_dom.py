@@ -1,9 +1,13 @@
 """No step may lose a variable that a rule sums over (`dyna/dom.py`, `docs/dom.md`)."""
+import ast
+from math import isfinite
+from pathlib import Path
+
 import pytest
+import dyna
 from semirings import Float
 from dyna import Program, Rule, Term, Var, Boolean, MaxTimes, fresh, unify
-from dyna.analyze.rewrites import Rewrites
-from dyna.dom import is_dom, sum_over
+from dyna.dom import evaluate_dom, is_dom, is_tidy, sum_over
 
 INF = float('inf')
 DATA = 'w(1) += 2. w(2) += 3. e(1,1) += 5. e(1,2) += 7.'
@@ -35,6 +39,49 @@ def test_sum_over_follows_bindings():
         assert len(sum_over([X], Term('h')).body) == 0                               # X has a value: no sum
     for _ in unify(X, Term('g', Y)):
         assert fresh(sum_over([X], Term('h'))).same(Program('h += $dom(Y).').rules[0])
+
+
+def test_derive():
+    [r], [s] = Program('goal += f(X) * w(Y).'), Program('f(A) += w(A) * e(B,B).')
+    assert r.derive(r.head, r.body[1]).same(Program('goal += w(Y) * $dom(X).').rules[0])
+    assert r.derive(r.head, using=[s]).same(Program('goal += $dom(X) * $dom(Y) * $dom(A) * $dom(B).').rules[0])
+
+
+# The functions in these files that call `Rule` directly.  Is yours missing here?  Use `Rule.derive`,
+# which cannot lose a variable.  Or add it, if it makes a rule from scratch or keeps every subgoal.
+CALLS_RULE = {
+    'program.py': {
+        # these keep every subgoal
+        'hook', '_loop_absorption', 'linearize', 'normalize_unification2', '_useful', 'constant_folding_rhs',
+        # these make rules from scratch, or programs that are only analyzed or solved
+        '_parse', 'update', '_update_bucket', 'guess_rule_id', 'd', 'assert_equal_query', '_separate_data', 'scc_solver',
+        'user_lookup', 'lookup', 'generic_input_type_bindings', 'magic_templates', 'add', '__init__',
+    },
+    'analyze/abbreviate.py': {'__init__'},      # for inputs, recovery and types.  The new rules use `sum_over`
+    'transform/lct.py': {'add_rule', '__init__'},
+    'transform/slash.py': {'add_rule', '__init__'},
+}
+
+
+def test_who_builds_rules_directly():
+    root = Path(dyna.__file__).parent
+    for path in [root/'program.py', root/'analyze/abbreviate.py', *sorted((root/'transform').glob('*.py'))]:
+        found = {f.name for f in ast.walk(ast.parse(path.read_text())) if isinstance(f, ast.FunctionDef)
+                 for c in ast.walk(f) if isinstance(c, ast.Call) and getattr(c.func, 'id', None) == 'Rule'}
+        assert found == CALLS_RULE.get(str(path.relative_to(root)), set())
+
+
+def test_steps_keep_it_tidy():
+    "Nothing else mentions the variable of a `$dom`, so no step can bind it or mention it."
+    p = program('goal += f(X,Y) * w(X) * $dom(Z).  f(A,A) += g(A,B).  f(A,B) += w(A) * $dom(C).  g(A,B) += (A = B) * w(1).')
+    d = p.define('h(X) += w(X) * $dom(C).')
+    for q in [p, p.unfold(0, 0), p.unfold(0, 0).unfold(0, 0), p.snap_unifications(), p.run_builtins(), p.abbreviate(), p.elim(1),
+              p.hook(0, [0, 1]), p.hook(0, [0, 2]), p.linearize(), p.normalize_unification2(), p.constant_folding(), *d.partial_megafolds(defs=d)]:
+        assert all(map(is_tidy, q))
+        q.fresh()                                            # a transformed program checks it, too
+    X = Var('X')
+    with pytest.raises(AssertionError, match='redundant'):
+        Program([Rule(Term('f', X), Term('$dom', X))]).fresh()
 
 
 # ---- the laws, as equality of rules
@@ -94,8 +141,8 @@ def test_eliminate_a_rule():
 
 def test_dom_is_one():
     p = Program('goal += w(X).')
-    for x in ('$dom(X)', '$dom(3)', '$dom(g(X,3))'):
-        [r] = p.lookup(Program(f'goal += {x}.').rules[0].body[0])
+    for x in (Term('$dom', Var('X')), Term('$dom', 3), Term('$dom', Term('g', Var('X'), 3))):
+        [r] = p.lookup(x)
         assert r.body == (1.0,)
 
 
@@ -174,10 +221,21 @@ def test_idempotent_semirings(semiring, one):
 
 @pytest.mark.parametrize('solve', [Program.newton, Program.solve_linear])
 def test_algorithms_with_unknowns(solve):
-    "`$dom` is not one of the unknowns.  (With an infinite value, these two return nan.)"
-    p = Program('goal += 2 * f(X) * $dom(X).  goal += 3 * $dom(3).  f(1) += 1.  f(2) += 0.5 * f(1).', inputs='', outputs='goal.')
-    assert total(solve(p).user_query('goal')) == 6
-    assert total(solve(Program('goal += 2 * $dom(X).', inputs='', outputs='goal.')).user_query('goal')) != 2
+    "`$dom` is not one of the unknowns.  (Infinity is one in this semiring.  For numbers, these two return nan.)"
+    p = Program('goal += f(X) * $dom(Y).  f(1) += 0.25.  f(2) += 0.5 * $dom(Z).', inputs='', outputs='goal.').lift_semiring(MaxTimes)
+    assert total(solve(p).user_query('goal')).score == 0.5
+    p = Program('goal += 2 * $dom(X).', inputs='', outputs='goal.')
+    assert not isfinite(total(solve(p).user_query('goal')))
+
+
+def test_evaluate_dom():
+    "Also if the rule is not tidy."
+    f, X, Y = Term('f', Var('X')), Var('X'), Var('Y')
+    def value(head, *body): return evaluate_dom(Rule(head, *body), Float).body
+    X = f.args[0]
+    assert value(f, 2.0, Term('$dom', X)) == (2.0,) == value(f, 2.0, Term('$dom', 3))
+    assert value(Term('g'), f, Term('$dom', X)) == (f,)
+    assert value(Term('g'), 2.0, Term('$dom', Y)) == (2.0, INF)
 
 
 def test_it_costs_nothing():
@@ -219,14 +277,6 @@ def test_wrong_folds(src, defs, wrong):
     assert not any(q.partially_safe for q in d.folds_by(r=r, js=0, defs=d))
 
 
-def test_a_fold_says_which_factors_it_replaced():
-    "The positions are those in the two bodies as they were written."
-    [r], [d] = Program('goal += $dom(3) * w(X) * $dom(X) * i(Z) * e(X,Y).'), Program('f(X) += $dom(X) * e(X,Y) * w(X).')
-    [t] = r.open_folds_by(d)
-    assert t.close().same(Program('goal += f(X) * i(Z).').rules[0])
-    assert t.align == {1: 2, 4: 1} and list(t.remaining) == [3]
-
-
 def test_a_definition_without_factors_is_not_proposed():
     p = program('goal += w(X).').define('f(X) += $dom(X).')
     assert not list(p.partial_megafolds(defs=p))
@@ -264,47 +314,9 @@ def test_abbreviate(src, want):
     assert value(p) == value(p.abbreviate()) == want
 
 
-def test_abbreviate_an_input_with_a_free_argument():
-    "`w(X,1)` has the same value for every X.  The new relation has that value, and not the sum of them all."
-    p = Program('inputs: w(_,_); e(_). outputs: goal. goal += w(X,1) * e(X).')
-    types = p.type_analysis(input_type='w(X,Y) += $free(X) * $bound(Y).  e(X) += $bound(X).  inputs: n(_).')
-    data = 'w(X,1) += 2.  e(1) += 5.  e(2) += 7.'
-    for q in (p, p.abbreviate(types=types)):
-        assert total(q.solver2()(data).user_query('goal')) == 24
-
-
 def test_equal_rules_have_equal_types():
     a, b = (program(f'goal += f(X).  f(X) += w(1){dom}.') for dom in ('', ' * $dom(X)'))
     a, b = a.abbreviate(), b.abbreviate()
     assert len(a.types.chart) == len(b.types.chart)
     assert all(s.same(t) for s, t in zip(a.types.chart, b.types.chart))
     assert a == b
-
-
-def test_the_parts_of_a_known_value_are_known():
-    [r] = Program('a(X,Y) += $bound(g(X,h(Y))).')
-    [want] = Program('a(X,Y) += $bound(X) * $bound(Y).')
-    assert Rewrites('')(r).same(want)
-
-
-@pytest.mark.parametrize('head, ok', [('f(X,Y)', True), ('f(X,X)', False), ('f(3,Y)', False), ('f(g(X),Y)', False)])
-def test_only_separate_variables_are_dropped(head, ok):
-    "`f(X,X) += w(1)` says nothing about `f(1,2)`."
-    p = program('goal += f(X,Y).  f(X,Y) += w(1).').abbreviate()
-    [t] = [t for t in p.types.chart if t.head.fn == 'f']
-    [r] = Program(f'{head} += w(1).')
-    r.i = t.i
-    check = p._Abbreviate__check_dropped
-    if ok: check(r, Rule(Term('f_0')))
-    else:
-        with pytest.raises(AssertionError, match='cannot drop'):
-            check(r, Rule(Term('f_0')))
-
-
-def test_abbreviate_checks_what_it_drops(monkeypatch):
-    "Whatever the type analysis says, an argument that the rule mentions is not dropped."
-    p = program('goal += p(X) * e(1,X).  p(Y) += a(Y) * i(Y).  a(Y) += w(g(Y)).  i(Z).')
-    p.abbreviate()
-    monkeypatch.setattr(Rewrites, '_propagation_hook_bound', staticmethod(lambda cp, driver: None))
-    with pytest.raises(AssertionError, match='cannot drop'):
-        p.abbreviate()

@@ -9,7 +9,7 @@ from functools import cached_property, wraps
 from itertools import count, combinations
 from semirings import base, Float
 
-from dyna.dom import evaluate_dom, is_dom, sum_over
+from dyna.dom import evaluate_dom, is_dom, is_tidy, sum_over, tidy_dom
 from dyna.builtin import (
     Builtins, BuiltinConstraint, NotMatchesConstraint, cmps, is_builtin,
 )
@@ -61,7 +61,7 @@ def _parse(rules, inputs=None, outputs=None):
             else:   # pragma: no cover
                 raise ValueError(f'unrecognized declaration: {x.fn}')
         else:
-            rules_.append(r)
+            rules_.append(tidy_dom(r))
     if inputs_ or outputs_:
         if inputs is None: inputs = Program(inputs_)
         if outputs is None: outputs = Program(outputs_)
@@ -856,8 +856,8 @@ input/output declarations</summary>\
         return Solver(self, **kwargs)
 
     def is_range_restricted(self):
-        "True iff every variable in each rule's head also appears in its body (`$dom` gives it no value)."
-        return all(not (term_vars(r.head) - term_vars([b for b in r.body if not is_dom(b)])) for r in self.rules)
+        "True iff every variable in each rule's head also appears in its body."
+        return all(not (term_vars(r.head) - term_vars(r.body)) for r in self.rules)
 
     def _solver_for(self, solver=None):
         """Pick the solver *constructor* appropriate for this program.
@@ -901,60 +901,61 @@ input/output declarations</summary>\
         return new
 
     def magic_templates(self):
-        "Textbook magic templates, output-directed, on the Boolean semiring."
-        # Identify leaves of the coarse dependency graph for use in the ordering heuristic
-        cg = self._coarse_graph()
-        def is_leaf(a):
-            a = snap(a)
-            if not isinstance(a, Term): return False
-            return all(not cg.g.outgoing[root] for root in cg.nodes.roots(a))
+        """
+        Textbook magic templates, output-directed, on the Boolean semiring.
 
-        def reorder(ys, bound):
-            "Order body atoms greedily: bind early, demand late."
-            bound = set(bound)
-            ordered = []
-            ys = list(ys)
-            while ys:
-                def stage(a):
-                    # 0: exogenous / dep-graph leaves (binders) — fire first to bind vars
-                    # 1: intensional (demanded subgoals) — defer for range-restriction (load-bearing for pass-1 termination)
-                    # 2: builtins — most deferred; need their inputs ground
-                    if self.is_builtin(a): return 2
-                    if not (self.is_exogenous(a) or is_leaf(a)): return 1
-                    return 0
-                def key(a):
-                    av = term_vars(a); new = av - bound
-                    return (bool(new),                                 # filters (no new vars) first
-                            stage(a),                                  # binders → intensional → builtins
-                            not (av & bound) and bool(bound),          # then connected
-                            len(new))                                  # most selective
-                a = min(ys, key=key)
-                ys.remove(a)
-                ordered.append(a)
-                bound |= term_vars(a)
-            return ordered
+        `$magic(x)` says that somebody asks for `x`.  A rule only fires if its
+        head is asked for, and it asks for its subgoals from left to right:
 
+            path(I,K) += path(I,J) * edge(J,K).
+
+            path(I,K) += $magic(path(I,K)) * edge(J,K) * path(I,J).
+            $magic(path(I,J)) += $magic(path(I,K)) * edge(J,K).
+
+        An output `goal(X) :- want(X)` is a rule for `$magic(goal(X))`.
+        """
         magic_fn = self.gen_functor('$magic')
-        def magic(t): return Term(magic_fn, t)
+        def magic(x): return Term(magic_fn, x)
 
-        rules = []
-        for r in self.outputs:
-            ordered = reorder(r.body, set())
-            rules.append(Rule(magic(r.head), *ordered))                # seed
-            for j, f in enumerate(ordered):                            # demand each idb subgoal of the output's body
-                if not self.is_exogenous(f):
-                    rules.append(Rule(magic(f), *ordered[:j]))
-        for r in self.rules:
-            gH = magic(r.head)
-            ordered = reorder(r.body, term_vars(r.head))
-            rules.append(Rule(r.head, gH, *ordered))                   # guarded answer
-            for j, f in enumerate(ordered):                            # demand each idb subgoal
-                if not self.is_exogenous(f):                           # facts are guarded too, so still demand them
-                    rules.append(Rule(magic(f), gH, *ordered[:j]))     # SIPS prefix only
+        # Ground facts are there from the start, like inputs, so nobody has to ask for them.
+        # Facts of an output are not: their guard restricts them to the declared queries.
+        def is_given(r):
+            return is_ground(r.head) and all(map(self.is_const, r.body)) and not self.is_output(r.head)
+        given = [r for r in self if is_given(r)]
+        derived = [r for r in self if not is_given(r)]
 
-        tp = TransformedProgram('magic', self, rules).prune_fast()
-        tp.magic_fn = magic_fn
-        return tp
+        heads = [fresh(r.head) for r in derived]    # apart from the subgoals that they are compared to
+        def is_demanded(x):
+            return not self.is_exogenous(x) and any(unifies(h, x) for h in heads)
+
+        def reorder(body, bound):
+            "Order the subgoals greedily: bind early, demand late."
+            todo = list(body)
+            while todo:
+                def cost(x):
+                    new = term_vars(x) - bound
+                    return (bool(new),                             # filters first,
+                            self.is_builtin(x),                    # builtins last, as they need their inputs,
+                            is_demanded(x),                        # demand late, or pass 1 may not end,
+                            term_vars(x).isdisjoint(bound),        # connected,
+                            len(new))                              # most selective
+                x = min(todo, key=cost)
+                todo.remove(x)
+                bound = bound | term_vars(x)
+                yield x
+
+        rules = list(given)
+        def add(head, guard, body):
+            "The rule itself, and one that asks for each of its subgoals once those before it are there."
+            body = [*guard, *reorder(body, term_vars(guard))]
+            rules.append(Rule(head, *body))
+            rules.extend(Rule(magic(x), *body[:i]) for i, x in enumerate(body) if is_demanded(x))
+        for r in self.outputs: add(magic(r.head), [], r.body)
+        for r in derived: add(r.head, [magic(r.head)], r.body)
+
+        p = TransformedProgram('magic', self, rules).prune_fast()
+        p.magic_fn = magic_fn
+        return p
 
     def _separate_data(self, data):
         """Give the data for inputs that also have rules a name of its own.
@@ -1500,7 +1501,7 @@ input/output declarations</summary>\
         # still unknown, and may be zero, infinity would be a hazard.
         if all(self.is_const(x) or is_dom(x) for x in r.body):
             r = evaluate_dom(r, self.Semiring)
-        for x in r.factors:
+        for x in r.body:
             if self.is_const(x):
                 x = deref(x)      # Note: `deref` here in case a subgoal was a bare variable
                 if x == self.Semiring.zero: return        # also if another constant is infinite
@@ -1533,7 +1534,7 @@ input/output declarations</summary>\
         new = self.spawn()
         for r in self:
             for ys in r.body.snap_unifications():
-                new.append(sum_over([r], r.head, *ys))
+                new.append(r.derive(r.head, *ys))
         return new
 
     def run_builtins(self):
@@ -1547,7 +1548,7 @@ input/output declarations</summary>\
                 new = self.spawn()
                 for r in old:
                     for ys in self._run_builtins(r.body):
-                        new.append(sum_over([r], r.head, *ys))
+                        new.append(r.derive(r.head, *ys))
                 if old == new: break
                 old = new
             R = R + old
@@ -1776,7 +1777,7 @@ input/output declarations</summary>\
             opened = []
             d_sig = defs.rules[i]._body_fns
             for j in range(len(self)):
-                if skip_zero_width and (len(self.rules[j].factors) == 0 or len(defs.rules[i].factors) == 0):
+                if skip_zero_width and (len(self.rules[j].body) == 0 or len(defs.rules[i].body) == 0):
                     continue
                 p_sig = self.rules[j]._body_fns
                 is_sub = all(d_sig[k] <= p_sig[k] for k in d_sig)
@@ -2270,6 +2271,8 @@ class TransformedProgram(Program):
             has_builtins = parent.has_builtins,
         )
         self.root = parent.root
+        for r in self.rules:
+            assert is_tidy(r), f'redundant `$dom` in `{r}` (see `dyna/dom.py`)'
 
     def compute_measure(self, M):
         # The `fresh`-rename wrapper preserves each rule's measure; delegate to

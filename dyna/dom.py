@@ -10,10 +10,10 @@ summed over and mentioned nowhere else:
 
     goal += w(1) * $dom(X).
 
-`sum_over` is the only place that writes it.  Every step that builds a rule out of others passes the
-variables that it started from.  See `docs/dom.md` for the proof that this is correct.
+`sum_over` is the only place that writes it.  Steps that build a rule out of others use `Rule.derive`,
+which passes the variables that they started from.  See `docs/dom.md` for the proof that this is correct.
 """
-from dyna.term import Term, Product, snap, term_vars
+from dyna.term import Term, snap, term_vars
 
 DOM = '$dom'
 
@@ -32,16 +32,20 @@ def sum_over(variables, head, *body):
     return Rule(head, *body, *(Term(DOM, x) for x in lost))
 
 
-def without_redundant_dom(head, body):
-    """The same factors, with one `$dom(X)` for each variable that nothing else mentions.
+def tidy_dom(r):
+    """The rule `r` with one `$dom(X)` for each variable that nothing else mentions, and no others.
 
     `$dom` is one for every value, so all that it says is which variables there are:
 
         $dom(X) * f(X)  =  f(X)       $dom(X) * $dom(X)  =  $dom(X)       $dom(g(X,Y))  =  $dom(X) * $dom(Y)
-    """
-    if not any(map(is_dom, body)): return Product(body)
-    rest = [b for b in body if not is_dom(b)]
-    return Product(sum_over([b for b in body if is_dom(b)], head, *rest).body)
+
+    Only the parser needs this.  What `sum_over` writes is tidy, and every step keeps it so."""
+    if not any(map(is_dom, r.body)): return r
+    return sum_over([b for b in r.body if is_dom(b)], r.head, *(b for b in r.body if not is_dom(b)))
+
+
+def is_tidy(r):
+    return len(tidy_dom(r).body) == len(r.body)
 
 
 def evaluate_dom(r, semiring):
@@ -49,6 +53,6 @@ def evaluate_dom(r, semiring):
 
     Some semirings have no such sum, and `multiple` does not end.  Ask only if it is needed."""
     from dyna.rule import Rule
-    factors = without_redundant_dom(r.head, r.body)
-    rest = [b for b in factors if not is_dom(b)]
-    return Rule(r.head, *rest, *([semiring.multiple(float('inf'))] if len(rest) < len(factors) else []))
+    rest = [b for b in r.body if not is_dom(b)]
+    lost = term_vars(r.body) - term_vars([r.head, *rest])
+    return Rule(r.head, *rest, *([semiring.multiple(float('inf'))] if lost else []))

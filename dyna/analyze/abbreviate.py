@@ -4,7 +4,7 @@ Implementation of type-based abbreviation transformation.
 
 from arsenal import colors
 
-from dyna.dom import is_dom, sum_over
+from dyna.dom import sum_over
 from dyna import (
     Rule, PrettyPrinter, TransformedProgram, join_f, Term, term_vars, fresh,
     Subst, snap, is_var
@@ -70,11 +70,10 @@ class Abbreviate(TransformedProgram):
                 pp = PrettyPrinter()
                 print(colors.render(f'\n{colors.render(colors.magenta % pp(r, color=False))}'))
 
-            subgoals = [b for b in r.body if not is_dom(b)]
-            for t_body in join_f(self.types.chart.lookup, *subgoals):
+            for t_body in join_f(self.types.chart.lookup, *r.body):
 
                 # constraint closure for the body's type
-                frees = [Term('$free', v) for v in term_vars(r) - term_vars(subgoals)]
+                frees = [Term('$free', v) for v in term_vars(r.head) - term_vars(r.body)]
                 # body constraints before closure
                 body_constraints = [b for t_b in t_body for b in body(t_b)]
                 # body constraints after closure

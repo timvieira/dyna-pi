@@ -1,7 +1,6 @@
 from dyna import (
     fresh, TransformedProgram, Derivation, Product, Constant
 )
-from dyna.dom import sum_over
 from functools import cached_property
 
 
@@ -59,7 +58,7 @@ class Unfold(TransformedProgram):
             self.new2def = {}
             for s in defs.lookup(r.body[j]):
 
-                t = fresh(sum_over([r, s], r.head, *r.body[:j], *s.body, *r.body[j+1:]))
+                t = fresh(r.derive(r.head, *r.body[:j], *s.body, *r.body[j+1:], using=[s]))
                 ii = len(new)   # index of the new rule t in the new program
                 new.append(t)
                 self.new2def[ii] = s.i  # index of the rule that we unfolded in defs (None for builtins)

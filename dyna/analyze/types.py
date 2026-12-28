@@ -14,7 +14,6 @@ from dyna import (
     MostGeneralSet, snap
 )
 from dyna.analyze.rewrites import Rewrites
-from dyna.dom import is_dom
 
 
 DEBUG = 0
@@ -35,8 +34,7 @@ _debug = debug
 def add_free_constraints(r):
     assert isinstance(r, Rule), r
     #r = deref(r)
-    subgoals = [b for b in r.body if not is_dom(b)]
-    return Rule(r.head, *subgoals, *[Term('$free', v) for v in term_vars(r) - term_vars(subgoals)])
+    return Rule(r.head, *r.body, *[Term('$free', v) for v in term_vars(r.head) - term_vars(r.body)])
 
 def remove_constants(p, r):
     assert isinstance(r, Rule), r

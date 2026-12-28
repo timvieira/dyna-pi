@@ -15,14 +15,16 @@ goal += w(1) * $dom(X).
 ```
 
 where `$dom(X)` is the relation that is 1 for every value. One function, `sum_over` in `dyna/dom.py`,
-writes it. Every step that builds a rule out of others calls it with the variables that it started from.
+writes it. A step that makes a rule out of others uses `r.derive(head, *body, using=[s])`. This calls
+`sum_over` with all variables of `r` and `s`.
 
 This note proves that each of these steps is correct. Section 10 lists what is assumed or not covered.
 
 | Code | Claim |
 |---|---|
 | `sum_over` | Lemma 1 |
-| `Rule.factors`, `Rule.same`, `==` | Lemma 2 |
+| `tidy_dom` (the parser) | Lemma 2 |
+| `is_tidy` (checked for every transformed program) | Lemma 5 |
 | `evaluate_dom`, `constant_folding`, `newton`, `solve_linear` | Lemma 3 |
 | `Unfold`, `Program.__setitem__` (rule elimination) | Theorem 1 |
 | `snap_unifications`, `run_builtins` | Theorem 2 |
@@ -80,19 +82,18 @@ This gives three laws. In each, both sides have the same variables:
 2. $\texttt{\$dom}(X) \otimes \texttt{\$dom}(X) = \texttt{\$dom}(X)$.
 3. $\texttt{\$dom}(g(t_1, \dots, t_n)) = \texttt{\$dom}(t_1) \otimes \cdots \otimes \texttt{\$dom}(t_n)$. For a ground term this is 1.
 
-`without_redundant_dom(h, B)` keeps the other factors in order and adds one $\texttt{\$dom}(x)$ for each
-variable $x$ of the old `$dom` factors that nothing else mentions. This does not change the set of
-variables, so Lemma 2 applies.
+A rule is **tidy** if every `$dom` factor in it is $\texttt{\$dom}(x)$ for a variable $x$ that occurs nowhere
+else in the rule. `tidy_dom` makes a rule tidy. It keeps the other factors in order and adds one
+$\texttt{\$dom}(x)$ for each variable $x$ of the old `$dom` factors that nothing else mentions. This does not
+change the set of variables, so by Lemma 2 it does not change the contributions.
 
-**Corollary.** If `r.same(s)`, then $r$ and $s$ have the same contributions.
+The tidy form is determined by the head, the other factors and the set of variables. So two tidy rules that
+agree up to laws 1 to 3 are equal up to order and names, and the ordinary comparison `Rule.same` finds that. If
+`same` says that two rules are equal, their contributions are the same: a renaming only relabels the $\gamma$.
 
-*Proof.* `same` compares the results of `without_redundant_dom`, up to order and a one-to-one renaming of
-variables. A renaming only relabels the $\gamma$. $\square$
+Only the parser calls `tidy_dom`. Lemma 5 in Section 6 shows that nobody else has to.
 
-The comparison is exact for these laws. By the construction, two rules that agree up to laws 1 to 3 have the
-same reduced factors, because these are determined by the head, the other factors and the set of variables.
-
-**Lemma 3 (law 4).** Suppose the reduced rule is $h \mathrel{\oplus}= B \otimes \bigotimes_{x \in L} \texttt{\$dom}(x)$,
+**Lemma 3 (law 4).** Suppose the tidy rule is $h \mathrel{\oplus}= B \otimes \bigotimes_{x \in L} \texttt{\$dom}(x)$,
 with $L \neq \emptyset$. Then its contributions are those of $h \mathrel{\oplus}= B$, times $m$.
 
 *Proof.* The variables in $L$ occur in neither $h$ nor $B$. So each $\gamma$ splits into $\gamma'$ on
@@ -175,6 +176,30 @@ answers. An answer is a substitution $\theta$ and a value. The proof carries ove
 $v(b\gamma) \neq 0$ is of the form $\theta\delta$ for exactly one answer and one $\delta$, with that value. This is
 the meaning of a correct built-in. For `$dom(t)` the only answer is the empty substitution with the value 1.
 
+### Tidy rules stay tidy
+
+**Lemma 5.** If the rules that a step starts from are tidy, so are the rules that it writes. This holds for
+unfolding, equations and built-ins, folding, `hook`, `slash`, `lct`, `linearize`,
+`normalize_unification2`, `constant_folding` and `Abbreviate`.
+
+*Proof.* Let $\texttt{\$dom}(z)$ be in a tidy rule $r$. Then $z$ is not in the head of $r$, and in no other factor.
+
+- *Nothing binds $z$.* A step unifies a subgoal of $r$ with the head of a rule, or the two sides of an equation, or
+  it matches subgoals. None of these terms mentions $z$, unless the step uses $\texttt{\$dom}(z)$ itself. The rules were
+  renamed apart, so $z$ is not in the other rule. Hence the unifier neither gives $z$ a value nor puts $z$ into the value of
+  another variable.
+- *Nothing mentions $z$ later.* The other factors of the new rule are factors of the old rules after the
+  unifier, or new terms made of the variables of such factors. If the step uses $\texttt{\$dom}(z)$ itself, that factor
+  goes away. In `Unfold` it is replaced by 1. In a fold, or in a definition made by `hook`, it matches a
+  $\texttt{\$dom}(z')$ of the definition. The definition is tidy, so $z'$ is not in its head, and the new subgoal does not mention $z$.
+- *What `sum_over` adds is tidy.* It adds $\texttt{\$dom}(x)$ once for each variable $x$ that the head and the body do
+  not mention.
+
+`constant_folding` only combines constants, or replaces all `$dom` factors. $\square$
+
+`TransformedProgram` asserts this. If it failed, no value would be wrong, since Lemmas 1 to 3 do not need tidy rules.
+Two equal rules might not compare as equal, and then a valid fold would be refused.
+
 ## 7. Folding
 
 A fold replaces the rules $S$ by one rule $u = (A \mathrel{\oplus}= f(\bar s) \otimes R)$, given a set $D$ of
@@ -184,15 +209,14 @@ rules that defines $f$. dyna-pi checks that unfolding $u$ against $D$ gives $S$ 
 $v(f(\bar a)) = \bigoplus_{s \in D} [\![s]\!](v)(f(\bar a))$.
 
 *Proof.* By Theorem 1, $[\![u]\!](v)$ is the sum of the contributions of the unfolded rules. The check compares
-these with $S$ by `==`, which allows for laws 1 to 3. By the corollary to Lemma 2, they have the same
-contributions. $\square$
+these with $S$ by `==`. Rules that are equal up to order and names have the same contributions. $\square$
 
 So a solution of the old program is a solution of the new one. That it is still the *least* one is a separate
 question, which dyna-pi answers with its size measure (`safe_by_smt`). `$dom` is a built-in and has size 0
 there, like a constant. So the measure sees what it saw when the factor was $\infty$.
 
-Matching a definition with a rule (`open_folds_by`) works on the reduced factors. It only proposes folds. A
-wrong proposal fails the check.
+Matching a definition with a rule (`open_folds_by`) treats `$dom` like any other subgoal. It only proposes
+folds. A wrong proposal fails the check.
 
 ## 8. Abbreviation
 
@@ -296,4 +320,5 @@ So the solvers multiply with `BaseSolver.times`, or skip products with a zero.
 - **Derivation maps** (`Transform`) are not covered. If a variable is lost, they may stop with an error, as before.
 - **Other steps** build a `Rule` directly. `hook`, `slash`, `lct`, `linearize` and `normalize_unification2` keep every
   subgoal and every head of the rules they start from, or replace a subgoal by one with the same arguments. So
-  they cannot lose a variable. A new step that drops or combines subgoals should use `sum_over`.
+  they cannot lose a variable. A new step should use `Rule.derive`. A test lists the functions that call `Rule`
+  directly, so that a new one is noticed. It cannot tell whether such a call is right.

@@ -4,7 +4,7 @@ from dyna.term import Term, term_vars, canonicalize, fresh, snap, Var, Product, 
 from functools import cached_property, lru_cache
 from itertools import permutations
 from dyna.util import FrozenBag, OrderedSet
-from dyna.dom import is_dom, without_redundant_dom
+from dyna.dom import is_dom, sum_over
 
 def fn(x): return x.fn if isinstance(x, Term) else x
 
@@ -46,6 +46,13 @@ class Rule(Term):
         return Rule(self.head, *[semiring.lift(x, self.head) if is_const(x) else x
                                  for x in self.body])
 
+    def derive(self, head, *body, using=()):
+        """A rule made out of this one and the rules in `using`.  It sums over all of their variables.
+
+        A step that changes a rule should build the new one with this, and not with `Rule`.  Then it
+        cannot lose a variable (see `dyna/dom.py`)."""
+        return sum_over([self, *using], head, *body)
+
     def is_const(self):
         "Doe this rule's body only contain constant values?"
         return sum(not is_const(y) for y in self.body) == 0
@@ -62,16 +69,11 @@ class Rule(Term):
     @cached_property
     def signature(self):
         "Compute rule signature"
-        return (term_signature(self.head), FrozenBag(term_signature(x) for x in self.factors))
-
-    @cached_property
-    def factors(self):
-        "The body, without any `$dom` that says nothing.  Rules that differ only there are equal."
-        return without_redundant_dom(self.head, self.body)
+        return (term_signature(self.head), FrozenBag(term_signature(x) for x in self.body))
 
     @cached_property
     def _body_fns(self):
-        return Counter([fn(x) for x in self.factors])
+        return Counter([fn(x) for x in self.body])
 
     @cached_property
     def _hash_cache(self):
@@ -86,9 +88,9 @@ class Rule(Term):
         s = Subst().cover(self.head, other.head)
         return any(
             (s != FAIL and s.is_non_specializing() and s(self.head) == other.head)
-            for s in self.factors._match_comm(
-                    other.factors, 0,
-                    frozenset(range(len(other.factors))),
+            for s in self.body._match_comm(
+                    other.body, 0,
+                    frozenset(range(len(other.body))),
                     s,
             )
         )
@@ -122,16 +124,11 @@ class Rule(Term):
 
         folds = set()
 
-        # `factors` has the body in the same order, and then `$dom`.  The alignment is about the body.
-        mine, theirs = ([i for i, b in enumerate(x.body) if not is_dom(b)] for x in (self, r))
-
-        for (subst, align, remaining) in r.factors.covers(self.factors):
+        for (subst, align, remaining) in r.body.covers(self.body):
             R = subst(r)
             #assert subst(s) == s
 
-            rest = Product([self.factors[k] for k in sorted(remaining)])
-            align = {mine[i]: theirs[j] for i, j in align.items() if i < len(mine)}
-            remaining = [mine[i] for i in remaining if i < len(mine)]
+            rest = Product([self.body[k] for k in remaining])
 
             # A head variable that is not in the body of `r` is an argument that
             # `r` does not use: its value is the same whatever we put there.  We
@@ -145,7 +142,7 @@ class Rule(Term):
             # Another rule for `foo` may use the argument, and then only one
             # value is right.  So we record it as open here; `merge` and `close`
             # fill it in.
-            unused = {v: fresh(v) for v in term_vars(r.head) - term_vars(r.factors)}
+            unused = {v: fresh(v) for v in term_vars(r.head) - term_vars(r.body)}
             R = Subst(unused)(R)
 
             t = FoldedRule(
