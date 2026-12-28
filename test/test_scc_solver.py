@@ -1,7 +1,10 @@
 import numpy as np
 import pytest
 
+from arsenal.robust import Timeout, timelimit
+
 from dyna import Program
+from dyna.execute.solver2 import Solver as Solver2
 
 
 # Most programs in this file converge under both bounding strategies —
@@ -502,3 +505,35 @@ def test_open_output_and_open_chart_item(magic):
     h(p1,p1,p0) += 1.
     h(p2,p2,p0) += 1.
     """)
+
+
+@pytest.mark.timelimit
+def test_time_limit_of_the_caller(magic):
+    # The passes stop quietly when their own budget runs out.  A limit that the
+    # caller set is not theirs: they used to stop quietly for that too, and
+    # returned a chart with answers missing.
+    p = Program("""
+    f(0).
+    f(Y) += f(X), Y is X+1.
+    goal += f(X).
+    """, '', 'goal.')
+
+    with pytest.raises(Timeout), timelimit(.2):
+        p.scc_solver(solver=2, magic=magic)
+
+
+def test_foreign_timeout_is_not_swallowed(monkeypatch):
+    # Without signals, so that this also runs under coverage.
+    p = Program("""
+    goal += 1.
+    """, '', 'goal.')
+
+    def interrupted(self):
+        raise Timeout()
+    monkeypatch.setattr(Solver2, '_forward_chaining', interrupted)
+
+    with pytest.raises(Timeout):
+        p.scc_solver(solver=2)
+
+    # within a budget it is taken for our own
+    assert p.scc_solver(solver=2, budget=60).pass1_interrupted
