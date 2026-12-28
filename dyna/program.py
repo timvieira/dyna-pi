@@ -9,6 +9,7 @@ from functools import cached_property, wraps
 from itertools import count, combinations
 from semirings import base, Float
 
+from dyna.dom import evaluate_dom, is_dom, is_tidy, sum_over, tidy_dom
 from dyna.builtin import (
     Builtins, BuiltinConstraint, NotMatchesConstraint, cmps, is_builtin,
 )
@@ -60,7 +61,7 @@ def _parse(rules, inputs=None, outputs=None):
             else:   # pragma: no cover
                 raise ValueError(f'unrecognized declaration: {x.fn}')
         else:
-            rules_.append(r)
+            rules_.append(tidy_dom(r))
     if inputs_ or outputs_:
         if inputs is None: inputs = Program(inputs_)
         if outputs is None: outputs = Program(outputs_)
@@ -1293,15 +1294,10 @@ input/output declarations</summary>\
     # subgoals coming from a stream of bodies
     def __setitem__(self, x, ys):
         if not isinstance(ys, Stream): ys = Constant(ys, vs=term_vars(ys))
-        vars_was = term_vars(x) | term_vars(ys)   # used to detect 'dropped variables'
-        for y in ys:                                 # iterate the stream
+        variables = term_vars(x) | term_vars(ys)
+        for y in ys:                                 # iterate the stream; this binds some of the variables
             if not isinstance(y, tuple): y = (y,)
-            r = Rule(x, *y)
-            # Below, we re-run term_vars on vars_was to drop variables that got bound
-            # by the product iterator.
-            if not (set(term_vars(vars_was)) <= set(term_vars(r))):
-                r = Rule(x, *y, self.Semiring.multiple(inf))
-            self.append(r)
+            self.append(sum_over(variables, x, *y))
         return self
 
     def lookup_vals(self, q):
@@ -1362,6 +1358,12 @@ input/output declarations</summary>\
         # ______________________________________________________________________
         # BUILTINS
         if self.has_builtins:
+
+            if is_dom(q):
+                r = Rule(q, self.Semiring.one)       # whatever the argument is
+                r.i = None
+                yield r
+                return
 
             if q.fn in cmps and q.arity == 2:
                 x,y = q.args
@@ -1477,6 +1479,10 @@ input/output declarations</summary>\
     #___________________________________________________________________________
     # Constant folding, running builtins, constraint propagation
 
+    def evaluate_dom(self):
+        "Replace `$dom` by its value.  For algorithms that treat every subgoal as an unknown."
+        return self.spawn([evaluate_dom(r, self.Semiring) for r in self])
+
     def constant_folding(self):
         """Fold constants within each rule's body, drop rules whose
         constant body folds to zero, and merge rules with constant RHSs
@@ -1490,15 +1496,19 @@ input/output declarations</summary>\
         "Folding constants within the rule r, returns None if r goes to zero."
         assert isinstance(r, Rule), r
         C = self.Semiring.one; xs = []
+        # `$dom` becomes a number only if no subgoals are left.  As a factor of something that is
+        # still unknown, and may be zero, infinity would be a hazard.
+        if all(self.is_const(x) or is_dom(x) for x in r.body):
+            r = evaluate_dom(r, self.Semiring)
         for x in r.body:
             if self.is_const(x):
                 x = deref(x)      # Note: `deref` here in case a subgoal was a bare variable
-                if x == self.Semiring.zero: return      # also if another constant is infinite
+                if x == self.Semiring.zero: return        # also if another constant is infinite
                 C *= x
             else:
                 xs.append(x)
-        if self.Semiring.metric(C, self.Semiring.zero) <= 1e-7:  # drop the rule
-            return
+        if self.Semiring.metric(C, self.Semiring.zero) <= 1e-7 and not any(map(is_dom, xs)):
+            return      # drop the rule; not with `$dom`: infinitely often, a small number is not small
         elif C == self.Semiring.one and len(xs) > 0:
             return Rule(r.head, *xs)
         else:
@@ -1523,7 +1533,7 @@ input/output declarations</summary>\
         new = self.spawn()
         for r in self:
             for ys in r.body.snap_unifications():
-                new.append(Rule(r.head, *ys))
+                new.append(r.derive(r.head, *ys))
         return new
 
     def run_builtins(self):
@@ -1537,7 +1547,7 @@ input/output declarations</summary>\
                 new = self.spawn()
                 for r in old:
                     for ys in self._run_builtins(r.body):
-                        new.append(Rule(r.head, *ys))
+                        new.append(r.derive(r.head, *ys))
                 if old == new: break
                 old = new
             R = R + old
@@ -2260,6 +2270,8 @@ class TransformedProgram(Program):
             has_builtins = parent.has_builtins,
         )
         self.root = parent.root
+        for r in self.rules:
+            assert is_tidy(r), f'redundant `$dom` in `{r}` (see `dyna/dom.py`)'
 
     def compute_measure(self, M):
         # The `fresh`-rename wrapper preserves each rule's measure; delegate to

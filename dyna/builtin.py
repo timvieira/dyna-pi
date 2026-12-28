@@ -77,7 +77,7 @@ IS_RHS_OPS = {'-', '+', 'abs', 'str', 'int', '!',
 # `Program.is_builtin` previously omitted `==`, so analyses misclassified
 # `X == Y` as an ordinary item).
 BUILTIN_SIGS = (
-    {('is', 2), ('=', 2), ('$free', 1), ('$bound', 1), ('$not_matches', 2)}
+    {('is', 2), ('=', 2), ('$free', 1), ('$bound', 1), ('$dom', 1), ('$not_matches', 2)}
     | {(op, 2) for op in cmps}
 )
 

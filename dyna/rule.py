@@ -4,6 +4,7 @@ from dyna.term import Term, term_vars, canonicalize, fresh, snap, Var, Product, 
 from functools import cached_property, lru_cache
 from itertools import permutations
 from dyna.util import FrozenBag, OrderedSet
+from dyna.dom import is_dom, sum_over
 
 def fn(x): return x.fn if isinstance(x, Term) else x
 
@@ -44,6 +45,13 @@ class Rule(Term):
         if semiring is None: return self
         return Rule(self.head, *[semiring.lift(x, self.head) if is_const(x) else x
                                  for x in self.body])
+
+    def derive(self, head, *body, using=()):
+        """A rule made out of this one and the rules in `using`.  It sums over all of their variables.
+
+        A step that changes a rule should build the new one with this, and not with `Rule`.  Then it
+        cannot lose a variable (see `dyna/dom.py`)."""
+        return sum_over([self, *using], head, *body)
 
     def is_const(self):
         "Doe this rule's body only contain constant values?"
@@ -274,10 +282,11 @@ class RuleAnalyzer_:
         #assert isinstance(r, Rule), r
         out_vars = term_vars(r.head)
         # map from variables to factors
-        vs = term_vars(r)
+        vs = term_vars([r.head, *(x for x in r.body if not is_dom(x))])    # `$dom` costs nothing
         v2f = {v: [] for v in vs}
         fs_with_vars = OrderedSet()        # indices of factors that contain at least one variable
         for i, x in enumerate(r.body):
+            if is_dom(x): continue
             for v in term_vars(x):
                 v2f[v].append(i)
                 fs_with_vars.add(i)

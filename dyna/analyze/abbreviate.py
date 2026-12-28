@@ -4,6 +4,7 @@ Implementation of type-based abbreviation transformation.
 
 from arsenal import colors
 
+from dyna.dom import sum_over
 from dyna import (
     Rule, PrettyPrinter, TransformedProgram, join_f, Term, term_vars, fresh,
     Subst, snap, is_var
@@ -11,10 +12,6 @@ from dyna import (
 
 
 def body(x): return x.body if isinstance(x, Rule) else [x]
-
-
-def snap_vars(x):
-    return {snap(v) for v in term_vars(x)}
 
 
 def freebies(r):
@@ -102,26 +99,20 @@ class Abbreviate(TransformedProgram):
                     # we are required to check the head constraints that aren't guaranteed by the body's type.
                     head_constraints = set(t_head.body) - set(body_closure.body)
 
-                    new_rule = Rule(
+                    # An abbreviated item does not mention its free variables.  The rule still sums
+                    # over them, unless they are in the head: there, any value gives the same.
+                    new_rule = sum_over(
+                        term_vars(r) - term_vars(r.head),
                         self.__abbrev(t_head),
                         *[self.__abbrev(t_y) for t_y in t_body],
                         *head_constraints,
                     )
-
-                    new_rule = self.__dropped_var_correction(body_closure, new_rule, debug)
                     self.__check_dropped(t_head, new_rule)
                     add_rule(r_id, new_rule)
 
         super().__init__('specialize', program, new_rules)
         # the user's type parameter are now required as input
         self.set_input_types(self.inputs + self.types._input_type.inputs)
-
-    def __dropped_var_correction(self, body_closure, new_rule, debug):
-        # apply the multiplicity correction if a free local variable is lost
-        if freebies(body_closure) - snap_vars(body_closure.head) != freebies(new_rule) - snap_vars(new_rule.head):
-            if debug: print(colors.light.red % 'VARS CHANGED!')
-            new_rule = Rule(new_rule.head, *new_rule.body, self.parent.Semiring.multiple(float('inf')))
-        return new_rule
 
     def __check_dropped(self, t_head, new_rule):
         """The head may drop an argument only if the rule gives the same for each of its values.

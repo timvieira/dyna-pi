@@ -12,6 +12,7 @@ from dyna import (
 )
 
 from dyna.builtin import BuiltinConstraint, NotMatchesConstraint, cmps
+from dyna.dom import is_dom
 from dyna.execute.base import BaseSolver
 
 
@@ -174,6 +175,9 @@ class Solver(BaseSolver):
                     yield self.one
                 else:
                     raise InstFault()
+
+        elif is_dom(q):
+            yield self.one           # `multiple` counts the variables that are left at the end
 
         elif q.fn == '=':
             x,y = q.args
