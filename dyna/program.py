@@ -1530,8 +1530,8 @@ input/output declarations</summary>\
         """
         new = self.spawn()
         for r in self:
-            for ys in r.body.snap_unifications():
-                new.append(r.derive(r.head, *ys))
+            for s in r.solve_equations():
+                new.append(s)
         return new
 
     def run_builtins(self):
@@ -2031,6 +2031,7 @@ input/output declarations</summary>\
         # hack the chart to include items that are possible and useful -- i.e.,
         # derived items tagged as $both.
         s.chart = (Program('X += $useful(X).') + s.chart.spawn()).unfold(0,0,defs=s.chart)
+        s.only_useful = True
         return s
 
     def _useful(self, output_type=None):

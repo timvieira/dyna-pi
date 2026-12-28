@@ -7,7 +7,7 @@ one type; otherwise it is counted twice.
 """
 from itertools import product
 
-from dyna import Program, Rule, Term, Var
+from dyna import Program, Rule, Term, Var, Subst, fresh, term_vars
 from dyna.analyze.rewrites import Rewrites
 
 
@@ -49,6 +49,39 @@ def test_covers_distinguishes_free_variables():
     xy, xx = simple_type((0, 1), ['$free'] * 2), simple_type((0, 0), ['$free'])
     assert not R.covers(xy, xx)
     assert not R.covers(xx, xy)
+
+
+# ---- `covers` and `disjoint` against the definition
+
+def has_type(t, item):
+    """Does the item, a term with variables, have the simple type `t`?
+
+    `$bound(X)`: X is ground.  `$free(X)`: X is a variable, and it is in no other argument."""
+    value = Subst().cover(t.head, item)
+    if value is Subst.FAIL: return False
+    for c in t.body:
+        [X] = c.args
+        others = [value(Y) for Y in term_vars(t.head) if Y is not X]
+        if c.fn == '$bound' and term_vars(value(X)): return False
+        if c.fn == '$free' and (not isinstance(value(X), Var) or value(X) in term_vars(others)): return False
+    return True
+
+
+def test_covers_and_disjoint_mean_what_they_say():
+    X, Y, V, W = map(Var, 'XYVW')
+    def s(x): return Term('s', x)
+    ts = []
+    for args in [(X, Y), (X, X), (1, Y), (s(X), Y), (X, s(X)), (s(X), X), (s(X), s(Y)), (1, 1)]:
+        head = Term('f', *args)
+        for modes in product([None, '$free', '$bound'], repeat=len(term_vars(head))):
+            ts.append(fresh(Rule(head, *(Term(m, v) for m, v in zip(modes, term_vars(head)) if m))))
+    terms = [1, 2, s(1), s(2), V, W, s(V), s(W)]
+    items = [Term('f', a, b) for a, b in product(terms, terms)]
+    has = [{x for x in items if has_type(t, x)} for t in ts]
+    R = Rewrites('')
+    for (a, A), (b, B) in product(zip(ts, has), repeat=2):
+        if R.covers(a, fresh(b)): assert B <= A, [a, b]
+        if R.disjoint(a, b):      assert not A & B, [a, b]
 
 
 def check(src, data, want):
