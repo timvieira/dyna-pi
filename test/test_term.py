@@ -20,25 +20,9 @@ def test_generalizer():
         assert isinstance(want, str)
         x, y = term(f'tmp({x}, {y})').args
 
-        gen.reset()
-        s1 = Subst()
-        s2 = Subst()
+        have = generalizer(x, y)
 
-        have = generalizer(x, y, s1, s2)
-
-        #print('  have:', have)
-        #print('  ', colors.magenta % s1)
-        #print('  ', colors.magenta % s2)
-
-        #yy = s1.apply_once(have)
-        #xx = s2.apply_once(have)
-
-        #print('   x:', x, xx, colors.mark(xx == y))
-        #print('   y:', y, yy, colors.mark(yy == x))
-        #assert xx == x, [xx, x]
-        #assert yy == y, [yy, y]
-
-        if str(have) == str(want):
+        if same(have, term(want)):       # the names of the variables do not matter
             print(x, y, '==>', want, colors.mark(True))
         else:
             print(x, y, colors.mark(False))
@@ -47,8 +31,8 @@ def test_generalizer():
             check.failures += 1
     check.failures = 0
 
-    check('X', 'Y', 'X')             # takes the left argument arbitrarily
-    check('f(X)', 'f(Y)', 'f(X)')    # takes the left argument arbitrarily
+    check('X', 'Y', 'X')
+    check('f(X)', 'f(Y)', 'f(X)')
 
     check('f(X)', 'f(3)', 'f(X)')
     check('f(3,Y)', 'f(X,4)', 'f(X,Y)')
@@ -56,17 +40,19 @@ def test_generalizer():
     check('f(3,3,Y,Y)', 'f(X,X,4,4)', 'f(X,X,Y,Y)')
     check('f(X,X,4,4)', 'f(3,3,Y,Y)', 'f(X,X,Y,Y)')
 
-    # This is some weird occurscheck behavior
-    #check('f(X,X,4,4)', 'f(3,3,X,X)', 'f(X,X,X,X)')
-    #check('f(X,4,X,4)', 'f(3,3,X,X)', 'f(X,X,X,X)')    # not sure what should happen here
+    # one variable for each pair of subterms that disagree
+    check('f(X,X,4,4)', 'f(3,3,X,X)', 'f(X,X,Y,Y)')
+    check('f(X,4,X,4)', 'f(3,3,X,X)', 'f(X,Y,Z,W)')
+    check('f(X,X,X)', 'f(Y,a,a)', 'f(X,Y,Y)')           # this used to lose the equality
+    check('f(X,g(X),g(b))', 'f(X,a,g(a))', 'f(X,Y,g(Z))')   # this used to give f(X,Y,g(Y)), which covers neither
 
     check('f(X,Y)', 'f(Y,X)', 'f(X,Y)')
 
     check('f(X,3)', 'f(Y,Y)', 'f(X,Y)')
 
-    check('f(X)', 'g(X)', '$Gen1')
-    check('f(X)', 'f(Y,Z)', '$Gen1')
-    check('f(X)', 'f(X,Y)', '$Gen1')
+    check('f(X)', 'g(X)', 'V')
+    check('f(X)', 'f(Y,Z)', 'V')
+    check('f(X)', 'f(X,Y)', 'V')
 
     check('f(X,Y,Z)', 'f(X,Y,Z)', 'f(X,Y,Z)')
     check('f(X,Y,Z)', 'f(X,Z,Y)', 'f(X,Y,Z)')
@@ -76,8 +62,8 @@ def test_generalizer():
     check('f(X,Y,Z)', 'f(Z,Y,X)', 'f(X,Y,Z)')
 
     # occurs check cases
-    check('f(X)', 'X', '$Gen1')
-    check('X', 'f(X)', '$Gen1')
+    check('f(X)', 'X', 'V')
+    check('X', 'f(X)', 'V')
 
     assert check.failures == 0
 
@@ -385,7 +371,7 @@ def test_covers():
                 # we assume that the more general term is `x` unless `none=True`.
                 # If we have `equals=True`, then the tie for the "most general term"
                 # is broken in favor of `x`.
-                assert generalizer(x, y) == x
+                assert same(generalizer(x, y), x)
             else:
                 # Neither term is the most general.
                 assert z != x and z != y, [x, y, z]
