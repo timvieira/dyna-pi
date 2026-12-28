@@ -6,7 +6,7 @@ from arsenal import colors
 
 from dyna import (
     Rule, PrettyPrinter, TransformedProgram, join_f, Term, term_vars, fresh,
-    Subst, snap
+    Subst, snap, is_var
 )
 
 
@@ -57,7 +57,12 @@ class Abbreviate(TransformedProgram):
 
             if self.parent.is_input(t.head):
                 # special handling for free and bound
-                add_rule(None, Rule(self.__abbrev(t), t.head, *[c for c in t.body if c.fn not in {'$free', '$bound'}]))
+                constraints = [c for c in t.body if c.fn not in {'$free', '$bound'}]
+                # The value is the same for every value of a free argument.  Read it at one of them:
+                # a variable here would sum over them all.
+                one = Subst({v: 'junk' for v in freebies(t)})
+                assert freebies(t).isdisjoint(term_vars(constraints)), f'cannot drop the free arguments of `{t}`'
+                add_rule(None, Rule(self.__abbrev(t), one(t.head), *constraints))
             else:
                 # abbreviation is disallowed for input items
                 add_rule(None, Rule(t.head, self.__abbrev(t)))
@@ -104,7 +109,7 @@ class Abbreviate(TransformedProgram):
                     )
 
                     new_rule = self.__dropped_var_correction(body_closure, new_rule, debug)
-
+                    self.__check_dropped(t_head, new_rule)
                     add_rule(r_id, new_rule)
 
         super().__init__('specialize', program, new_rules)
@@ -117,6 +122,18 @@ class Abbreviate(TransformedProgram):
             if debug: print(colors.light.red % 'VARS CHANGED!')
             new_rule = Rule(new_rule.head, *new_rule.body, self.parent.Semiring.multiple(float('inf')))
         return new_rule
+
+    def __check_dropped(self, t_head, new_rule):
+        """The head may drop an argument only if the rule gives the same for each of its values.
+
+        That is so if the argument is a variable of its own, and the new rule does not mention it."""
+        t_type = self.types.chart.rules[t_head.i]
+        dropped = [snap(x) for x in Subst().mgu(t_type.head, t_head.head)(tuple(freebies(t_type)))]
+        assert (
+            all(is_var(x) for x in dropped)
+            and len(set(dropped)) == len(dropped)
+            and term_vars(dropped).isdisjoint(term_vars(new_rule))
+        ), f'cannot drop the free arguments of `{t_head.head}` in `{new_rule}`'
 
     def __abbrev(self, t):
         if self.is_const(t): return t
