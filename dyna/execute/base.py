@@ -88,8 +88,9 @@ class BaseSolver:
             print('^C')
         except Timeout as e:
             self.interrupted = True
-            #print('timed out')
-            if throw: raise e   # pragma: no cover
+            # Without a budget, `timelimit` sets no alarm, so this one belongs to our
+            # caller.  Going on would hand them a chart with answers missing.
+            if throw or budget is None: raise e
         return self
 
     forward_chaining = __call__
