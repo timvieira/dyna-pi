@@ -109,6 +109,17 @@ def test_disjoint_var_capture():
     assert same(xs.root(term('h(st(W,0), G, st(H,1), G2)')), term('h(A,B,C,D)'))
 
 
+def test_disjoint_after_merge():
+    # A merge makes the new pattern more general, so it can overlap with an entry that it was
+    # already compared with.  Below, `q([X],Z)` does not overlap with `q(f(z),[Z|X])`, but its merge
+    # with `q(X,X)` does.  The result must not depend on the order.
+    from itertools import permutations
+    for ps in permutations(['q(X,X)', 'q(f(z),[Z|X])', 'q([X],Z)']):
+        xs = DisjointEstimate(map(term, ps))
+        assert len(xs) == 1, (ps, list(xs))
+        assert same(xs.xs[0], term('q(A,B)'))
+
+
 def test_most_general_var_capture():
     # Regression: `covers` is a SET relation, so MostGeneralSet must compare entries with variables
     # taken independently.  With entries sharing interned canonical names ($X0...), a structured
