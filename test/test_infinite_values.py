@@ -38,3 +38,8 @@ def test_every_solver(src, want):
 
 def test_constant_folding():
     assert len(Program('a += ∞ * 0 * w(X).  b += 0 * ∞.').constant_folding()) == 0
+
+
+def test_infinity_as_a_factor_of_a_body():
+    [r] = Program('goal += (X = Y).').run_builtins()
+    assert r.body == (INF,)

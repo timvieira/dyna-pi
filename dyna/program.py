@@ -1496,19 +1496,17 @@ input/output declarations</summary>\
         "Folding constants within the rule r, returns None if r goes to zero."
         assert isinstance(r, Rule), r
         C = self.Semiring.one; xs = []
-        # `$dom` becomes a number only if no subgoals are left.  As a factor of something that is
-        # still unknown, and may be zero, infinity would be a hazard.
+        # `$dom` becomes a number only if no subgoals are left.  Before that, it still says more.
         if all(self.is_const(x) or is_dom(x) for x in r.body):
             r = evaluate_dom(r, self.Semiring)
         for x in r.body:
             if self.is_const(x):
-                x = deref(x)      # Note: `deref` here in case a subgoal was a bare variable
-                if x == self.Semiring.zero: return        # also if another constant is infinite
-                C *= x
+                C *= deref(x)     # Note: `deref` here in case a subgoal was a bare variable
             else:
                 xs.append(x)
-        if self.Semiring.metric(C, self.Semiring.zero) <= 1e-7 and not any(map(is_dom, xs)):
-            return      # drop the rule; not with `$dom`: infinitely often, a small number is not small
+        # Drop the rule if C is zero, or almost.  But infinitely often, a small number is not small.
+        if C == self.Semiring.zero or self.Semiring.metric(C, self.Semiring.zero) <= 1e-7 and not any(map(is_dom, xs)):
+            return
         elif C == self.Semiring.one and len(xs) > 0:
             return Rule(r.head, *xs)
         else:

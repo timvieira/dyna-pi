@@ -102,9 +102,8 @@ sum over $\lambda$ is $\bigoplus_{U^L} 1$. The set $U^L$ is countably infinite, 
 $\square$
 
 `evaluate_dom` applies this law. `constant_folding` does so only if no subgoal is left. The law would hold in
-the other cases too. But there $B$ is still unknown and may be 0, and in floating point $0 \cdot \infty$ is
-not 0. Also, some semirings have no $m$, such as polynomials with finitely many terms. The other laws hold there
-too, so transformations never ask for $m$.
+the other cases too, but some semirings have no $m$, such as polynomials with finitely many terms. The other laws
+hold there too, so transformations of rules with subgoals never ask for $m$.
 
 ## 4. Unification
 
@@ -302,9 +301,10 @@ nothing gave them a value. $\square$
 not a built-in gives all its variables a value, so $L \ne \emptyset$ is possible only for rules with built-ins,
 and only these are checked.
 
-**Zero.** In the semiring, $0 \otimes \infty = 0$. In floating point it is `nan`. A subgoal can be 0 and another one
-$\infty$ even if the final values are not: during evaluation, an item that is not derived yet has the old value 0.
-So the solvers multiply with `BaseSolver.times`, or skip products with a zero.
+**Zero.** The proof uses $0 \otimes \infty = 0$. During evaluation, a subgoal can be 0 while another one is $\infty$, since
+an item that is not derived yet has the value 0. For ordinary floats the product would be `nan`. The semiring
+has to keep its law, and `semirings.Float` does, with its own infinity `Float.inf`. An infinite value that comes from
+elsewhere, such as `float('inf')` in a rule that was built by hand, has to go through `Float.lift`.
 
 ## 10. Assumptions and limits
 

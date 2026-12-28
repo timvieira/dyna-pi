@@ -4,6 +4,8 @@ from lark.exceptions import LarkError
 
 from functools import lru_cache
 
+from semirings import Float
+
 from dyna.exceptions import DynaParserException
 from dyna.term import Term, Var, fresh, flatten, flatten_op
 from dyna.rule import Rule
@@ -134,7 +136,7 @@ class DynaTransformer(Transformer):
     # Literals
 
     def inf(self, _):
-        return float('inf')
+        return Float.inf
 
     def true(self, _):
         return True

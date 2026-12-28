@@ -135,8 +135,8 @@ class Solver(BaseSolver):
         for i, b in enumerate(r.body):    # TODO: use subgoal rule index
             for _ in unify(a, b):
                 for u in self.join(r.body[:i], self.one, was=(key, old)):
-                    for v in self.join(r.body[i+1:], self.times(u, Δ)):
-                        yield self.times(v, self.program.multiple(r))
+                    for v in self.join(r.body[i+1:], u * Δ):
+                        yield v * self.program.multiple(r)
 
     def join(self, xs, value, was=None):
         self.prefix_firings += 1
@@ -144,7 +144,7 @@ class Solver(BaseSolver):
             yield value
         else:
             for v in self.lookup_vals(xs[0], was):
-                yield from self.join(xs[1:], self.times(value, v), was)
+                yield from self.join(xs[1:], value * v, was)
 
     def lookup_vals(self, q, was=None):
         """
