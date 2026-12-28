@@ -900,60 +900,61 @@ input/output declarations</summary>\
         return new
 
     def magic_templates(self):
-        "Textbook magic templates, output-directed, on the Boolean semiring."
-        # Identify leaves of the coarse dependency graph for use in the ordering heuristic
-        cg = self._coarse_graph()
-        def is_leaf(a):
-            a = snap(a)
-            if not isinstance(a, Term): return False
-            return all(not cg.g.outgoing[root] for root in cg.nodes.roots(a))
+        """
+        Textbook magic templates, output-directed, on the Boolean semiring.
 
-        def reorder(ys, bound):
-            "Order body atoms greedily: bind early, demand late."
-            bound = set(bound)
-            ordered = []
-            ys = list(ys)
-            while ys:
-                def stage(a):
-                    # 0: exogenous / dep-graph leaves (binders) — fire first to bind vars
-                    # 1: intensional (demanded subgoals) — defer for range-restriction (load-bearing for pass-1 termination)
-                    # 2: builtins — most deferred; need their inputs ground
-                    if self.is_builtin(a): return 2
-                    if not (self.is_exogenous(a) or is_leaf(a)): return 1
-                    return 0
-                def key(a):
-                    av = term_vars(a); new = av - bound
-                    return (bool(new),                                 # filters (no new vars) first
-                            stage(a),                                  # binders → intensional → builtins
-                            not (av & bound) and bool(bound),          # then connected
-                            len(new))                                  # most selective
-                a = min(ys, key=key)
-                ys.remove(a)
-                ordered.append(a)
-                bound |= term_vars(a)
-            return ordered
+        `$magic(x)` says that somebody asks for `x`.  A rule only fires if its
+        head is asked for, and it asks for its subgoals from left to right:
 
+            path(I,K) += path(I,J) * edge(J,K).
+
+            path(I,K) += $magic(path(I,K)) * edge(J,K) * path(I,J).
+            $magic(path(I,J)) += $magic(path(I,K)) * edge(J,K).
+
+        An output `goal(X) :- want(X)` is a rule for `$magic(goal(X))`.
+        """
         magic_fn = self.gen_functor('$magic')
-        def magic(t): return Term(magic_fn, t)
+        def magic(x): return Term(magic_fn, x)
 
-        rules = []
-        for r in self.outputs:
-            ordered = reorder(r.body, set())
-            rules.append(Rule(magic(r.head), *ordered))                # seed
-            for j, f in enumerate(ordered):                            # demand each idb subgoal of the output's body
-                if not self.is_exogenous(f):
-                    rules.append(Rule(magic(f), *ordered[:j]))
-        for r in self.rules:
-            gH = magic(r.head)
-            ordered = reorder(r.body, term_vars(r.head))
-            rules.append(Rule(r.head, gH, *ordered))                   # guarded answer
-            for j, f in enumerate(ordered):                            # demand each idb subgoal
-                if not self.is_exogenous(f):                           # facts are guarded too, so still demand them
-                    rules.append(Rule(magic(f), gH, *ordered[:j]))     # SIPS prefix only
+        # Ground facts are there from the start, like inputs, so nobody has to ask for them.
+        # Facts of an output are not: their guard restricts them to the declared queries.
+        def is_given(r):
+            return is_ground(r.head) and all(map(self.is_const, r.body)) and not self.is_output(r.head)
+        given = [r for r in self if is_given(r)]
+        derived = [r for r in self if not is_given(r)]
 
-        tp = TransformedProgram('magic', self, rules).prune_fast()
-        tp.magic_fn = magic_fn
-        return tp
+        heads = [fresh(r.head) for r in derived]    # apart from the subgoals that they are compared to
+        def is_demanded(x):
+            return not self.is_exogenous(x) and any(unifies(h, x) for h in heads)
+
+        def reorder(body, bound):
+            "Order the subgoals greedily: bind early, demand late."
+            todo = list(body)
+            while todo:
+                def cost(x):
+                    new = term_vars(x) - bound
+                    return (bool(new),                             # filters first,
+                            self.is_builtin(x),                    # builtins last, as they need their inputs,
+                            is_demanded(x),                        # demand late, or pass 1 may not end,
+                            term_vars(x).isdisjoint(bound),        # connected,
+                            len(new))                              # most selective
+                x = min(todo, key=cost)
+                todo.remove(x)
+                bound = bound | term_vars(x)
+                yield x
+
+        rules = list(given)
+        def add(head, guard, body):
+            "The rule itself, and one that asks for each of its subgoals once those before it are there."
+            body = [*guard, *reorder(body, term_vars(guard))]
+            rules.append(Rule(head, *body))
+            rules.extend(Rule(magic(x), *body[:i]) for i, x in enumerate(body) if is_demanded(x))
+        for r in self.outputs: add(magic(r.head), [], r.body)
+        for r in derived: add(r.head, [magic(r.head)], r.body)
+
+        p = TransformedProgram('magic', self, rules).prune_fast()
+        p.magic_fn = magic_fn
+        return p
 
     def _separate_data(self, data):
         """Give the data for inputs that also have rules a name of its own.
