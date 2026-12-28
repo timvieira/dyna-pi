@@ -35,7 +35,8 @@ class kleene_linsolve(TransformedProgram):
         # First, we estimate the support of the program. Note that this is
         # faster than solving the program because it runs in the boolean
         # semiring where cycles do not slow us down.
-        b = p.booleanize()
+        rules = p.evaluate_dom()
+        b = rules.booleanize()
         bsol = b.agenda()
 
         # TODO: We need to be more careful about cases where the rule doesn't
@@ -49,7 +50,7 @@ class kleene_linsolve(TransformedProgram):
 
         # The following two loops instantiate p's rules according to the
         # estimated support in `bsol`.
-        for r in p:
+        for r in rules:
             for _ in bsol[r.body]:
 
                 # Below, we extract <= 1 variable and fold coefficients

@@ -68,7 +68,7 @@ def test_infinite_multiplicity():
     goal += goal_4.
 
     goal_4 += f_0.
-    goal_4 += ∞ * f_1.
+    goal_4 += $dom(X) * f_1.
 
     f_0 += 2.
     f_1 += 3.

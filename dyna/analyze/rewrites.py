@@ -66,6 +66,7 @@ class Rewrites:
             # helper.  I think we can use ordinary recursion
             # (_propagation_hook_bound -> _propagation_hook_bound).
 
+            if is_var(x): cp.update(Term('$bound', x))
             if not isinstance(x, Term): return
             if x.fn != '$bound': cp.update(Term('$bound', x))
             for y in x.args: rec_bound(y)

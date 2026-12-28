@@ -1,6 +1,7 @@
 from dyna import (
-    fresh, term_vars, TransformedProgram, Rule, Derivation, Product, Constant
+    fresh, TransformedProgram, Derivation, Product, Constant
 )
+from dyna.dom import sum_over
 from functools import cached_property
 
 
@@ -58,15 +59,7 @@ class Unfold(TransformedProgram):
             self.new2def = {}
             for s in defs.lookup(r.body[j]):
 
-                t = Rule(r.head, *r.body[:j], *s.body, *r.body[j+1:])
-
-                # Check if we lost a variable.
-                if not (set(term_vars(s)) <= set(term_vars(t))):
-                    m = program.Semiring.multiple(inf)
-                    if m != program.Semiring.one:
-                        t = Rule(t.head, *t.body, m)
-
-                t = fresh(t)
+                t = fresh(sum_over([r, s], r.head, *r.body[:j], *s.body, *r.body[j+1:]))
                 ii = len(new)   # index of the new rule t in the new program
                 new.append(t)
                 self.new2def[ii] = s.i  # index of the rule that we unfolded in defs (None for builtins)
@@ -156,6 +149,3 @@ class Unfold(TransformedProgram):
             )
         return M.safety(m_new, self, safe)
 
-
-
-inf = float('inf')
