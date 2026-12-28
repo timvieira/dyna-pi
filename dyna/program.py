@@ -1161,7 +1161,6 @@ input/output declarations</summary>\
                 return next_chart
 
     def _newton(self):
-        self = self.evaluate_dom()
         # empty
         chart = Program(semiring=self.semiring)
         # initialize with dim<=1 derivations

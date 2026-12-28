@@ -25,7 +25,7 @@ This note proves that each of these steps is correct. Section 10 lists what is a
 | `sum_over` | Lemma 1 |
 | `tidy_dom` (the parser) | Lemma 2 |
 | `is_tidy` (checked for every transformed program) | Lemma 5 |
-| `evaluate_dom`, `constant_folding`, `newton`, `solve_linear` | Lemma 3 |
+| `evaluate_dom`, `constant_folding`, `solve_linear` | Lemma 3 |
 | `Unfold`, `Program.__setitem__` (rule elimination) | Theorem 1 |
 | `snap_unifications`, `run_builtins` | Theorem 2 |
 | `Fold` | Theorem 3 |
@@ -312,8 +312,7 @@ So the solvers multiply with `BaseSolver.times`, or skip products with a zero.
   everywhere in dyna-pi. $\infty - \infty$ has no value.
 - **Types.** Hypothesis H1 in Section 8 is not proved.
 - **Folding.** Theorem 3 does not show that the least solution is kept. That is the job of the size measure.
-- **`newton` and `solve_linear`** get programs in which `$dom` is already evaluated. If an infinite value
-  occurs, they return `nan` as before. `newton` can also give a wrong value if an item is not
+- **`newton` and `solve_linear`** can return `nan` if an infinite value occurs, as before. `newton` can also give a wrong value if an item is not
   ground, for reasons that have nothing to do with `$dom`.
 - **Tolerances.** Constant folding drops factors below $10^{-7}$, except in a rule with `$dom`. The solvers ignore changes below their
   tolerance.
