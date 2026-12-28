@@ -901,27 +901,16 @@ input/output declarations</summary>\
 
     def magic_templates(self):
         "Textbook magic templates, output-directed, on the Boolean semiring."
-        # Identify leaves of the coarse dependency graph for use in the ordering heuristic
-        cg = self._coarse_graph()
-        def is_leaf(a):
-            a = snap(a)
-            if not isinstance(a, Term): return False
-            return all(not cg.g.outgoing[root] for root in cg.nodes.roots(a))
 
-        # A relation that only has ground facts is all there from the start, like an input.
-        # Asking for it row by row adds rules and items, and saves nothing.  An output keeps
-        # its guard, which is what restricts it to the declared queries.
-        rows = defaultdict(list)
-        for r in self.rules:
-            if isinstance(r.head, Term): rows[r.head.fn, r.head.arity].append(r)
-        tables = {k for k, rs in rows.items()
-                  if all(is_ground(r.head) and all(self.is_const(y) for y in r.body) for r in rs)
-                  and not any(unifies(fresh(o.head), Term(k[0], *(Var() for _ in range(k[1])))) for o in self.outputs)}
-        def is_table(a):
-            return isinstance(a, Term) and (a.fn, a.arity) in tables
-        def is_given(a):
-            "Is `a` there without being asked for?"
-            return self.is_exogenous(a) or is_table(a)
+        # Ground facts are there from the start, like inputs, so nobody has to ask for them.
+        # Facts of an output are not: their guard restricts them to the declared queries.
+        def is_given(r):
+            return is_ground(r.head) and all(map(self.is_const, r.body)) and not self.is_output(r.head)
+        given = [r for r in self.rules if is_given(r)]
+        derived = [r for r in self.rules if not is_given(r)]
+        heads = [fresh(r.head) for r in derived]    # apart from the subgoals that they are compared to
+        def is_demanded(a):
+            return not self.is_exogenous(a) and any(unifies(h, a) for h in heads)
 
         def reorder(ys, bound):
             "Order body atoms greedily: bind early, demand late."
@@ -930,16 +919,15 @@ input/output declarations</summary>\
             ys = list(ys)
             while ys:
                 def stage(a):
-                    # 0: exogenous / dep-graph leaves (binders) — fire first to bind vars
-                    # 1: intensional (demanded subgoals) — defer for range-restriction (load-bearing for pass-1 termination)
+                    # 0: inputs and facts (binders) — fire first to bind vars
+                    # 1: demanded subgoals — defer for range-restriction (load-bearing for pass-1 termination)
                     # 2: builtins — most deferred; need their inputs ground
                     if self.is_builtin(a): return 2
-                    if not (is_given(a) or is_leaf(a)): return 1
-                    return 0
+                    return int(is_demanded(a))
                 def key(a):
                     av = term_vars(a); new = av - bound
                     return (bool(new),                                 # filters (no new vars) first
-                            stage(a),                                  # binders → intensional → builtins
+                            stage(a),                                  # binders → demanded → builtins
                             not (av & bound) and bool(bound),          # then connected
                             len(new))                                  # most selective
                 a = min(ys, key=key)
@@ -951,23 +939,20 @@ input/output declarations</summary>\
         magic_fn = self.gen_functor('$magic')
         def magic(t): return Term(magic_fn, t)
 
-        rules = []
+        rules = list(given)
+        def demand(ys, *guard):
+            "Ask for each subgoal, once the ones before it are there."
+            for j, a in enumerate(ys):
+                if is_demanded(a):
+                    rules.append(Rule(magic(a), *guard, *ys[:j]))
         for r in self.outputs:
-            ordered = reorder(r.body, set())
-            rules.append(Rule(magic(r.head), *ordered))                # seed
-            for j, f in enumerate(ordered):                            # demand each idb subgoal of the output's body
-                if not is_given(f):
-                    rules.append(Rule(magic(f), *ordered[:j]))
-        for r in self.rules:
-            if is_table(r.head):
-                rules.append(r)
-                continue
-            gH = magic(r.head)
-            ordered = reorder(r.body, term_vars(r.head))
-            rules.append(Rule(r.head, gH, *ordered))                   # guarded answer
-            for j, f in enumerate(ordered):                            # demand each idb subgoal
-                if not is_given(f):
-                    rules.append(Rule(magic(f), gH, *ordered[:j]))     # SIPS prefix only
+            ys = reorder(r.body, set())
+            rules.append(Rule(magic(r.head), *ys))                     # seed
+            demand(ys)
+        for r in derived:
+            ys = reorder(r.body, term_vars(r.head))
+            rules.append(Rule(r.head, magic(r.head), *ys))             # guarded answer
+            demand(ys, magic(r.head))
 
         tp = TransformedProgram('magic', self, rules).prune_fast()
         tp.magic_fn = magic_fn

@@ -3,7 +3,7 @@ import pytest
 
 from arsenal.robust import Timeout, timelimit
 
-from dyna import Program
+from dyna import Program, term
 from dyna.execute.solver2 import Solver as Solver2
 
 
@@ -552,3 +552,20 @@ def test_magic_does_not_ask_for_facts():
     demanded = {r.head.args[0].fn for r in m if r.head.fn == m.magic_fn}
     assert demanded == {'goal', 'path'}
     p.scc_solver(solver=2, magic=True).user_query('goal').assert_equal('goal += 1.')
+
+
+def test_magic_with_facts_and_rules_for_one_relation(magic):
+    # `n` has a fact and a recursive rule, so it is demanded.  The fact stays
+    # as it is.  The head n(s(X)) and the subgoal n(X) share a variable, but
+    # the subgoal still matches the rule.
+    p = Program("""
+    n(z) += 2.
+    n(s(X)) += n(X) * w(X).
+    w(z) += 3.  w(s(z)) += 5.
+    goal += n(s(s(z))).
+    """, '', 'goal.')
+
+    m = p.magic_templates()
+    assert {r.head.args[0].fn for r in m if r.head.fn == m.magic_fn} == {'goal', 'n'}
+    assert [list(r.body) for r in m.lookup(term('n(z)'))] == [[2]]
+    p.scc_solver(solver=2, magic=magic).user_query('goal').assert_equal('goal += 30.')
