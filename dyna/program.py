@@ -908,6 +908,21 @@ input/output declarations</summary>\
             if not isinstance(a, Term): return False
             return all(not cg.g.outgoing[root] for root in cg.nodes.roots(a))
 
+        # A relation that only has ground facts is all there from the start, like an input.
+        # Asking for it row by row adds rules and items, and saves nothing.  An output keeps
+        # its guard, which is what restricts it to the declared queries.
+        rows = defaultdict(list)
+        for r in self.rules:
+            if isinstance(r.head, Term): rows[r.head.fn, r.head.arity].append(r)
+        tables = {k for k, rs in rows.items()
+                  if all(is_ground(r.head) and all(self.is_const(y) for y in r.body) for r in rs)
+                  and not any(unifies(fresh(o.head), Term(k[0], *(Var() for _ in range(k[1])))) for o in self.outputs)}
+        def is_table(a):
+            return isinstance(a, Term) and (a.fn, a.arity) in tables
+        def is_given(a):
+            "Is `a` there without being asked for?"
+            return self.is_exogenous(a) or is_table(a)
+
         def reorder(ys, bound):
             "Order body atoms greedily: bind early, demand late."
             bound = set(bound)
@@ -919,7 +934,7 @@ input/output declarations</summary>\
                     # 1: intensional (demanded subgoals) — defer for range-restriction (load-bearing for pass-1 termination)
                     # 2: builtins — most deferred; need their inputs ground
                     if self.is_builtin(a): return 2
-                    if not (self.is_exogenous(a) or is_leaf(a)): return 1
+                    if not (is_given(a) or is_leaf(a)): return 1
                     return 0
                 def key(a):
                     av = term_vars(a); new = av - bound
@@ -941,14 +956,17 @@ input/output declarations</summary>\
             ordered = reorder(r.body, set())
             rules.append(Rule(magic(r.head), *ordered))                # seed
             for j, f in enumerate(ordered):                            # demand each idb subgoal of the output's body
-                if not self.is_exogenous(f):
+                if not is_given(f):
                     rules.append(Rule(magic(f), *ordered[:j]))
         for r in self.rules:
+            if is_table(r.head):
+                rules.append(r)
+                continue
             gH = magic(r.head)
             ordered = reorder(r.body, term_vars(r.head))
             rules.append(Rule(r.head, gH, *ordered))                   # guarded answer
             for j, f in enumerate(ordered):                            # demand each idb subgoal
-                if not self.is_exogenous(f):                           # facts are guarded too, so still demand them
+                if not is_given(f):
                     rules.append(Rule(magic(f), gH, *ordered[:j]))     # SIPS prefix only
 
         tp = TransformedProgram('magic', self, rules).prune_fast()

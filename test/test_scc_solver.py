@@ -537,3 +537,18 @@ def test_foreign_timeout_is_not_swallowed(monkeypatch):
 
     # within a budget it is taken for our own
     assert p.scc_solver(solver=2, budget=60).pass1_interrupted
+
+
+def test_magic_does_not_ask_for_facts():
+    # `e` is a table: the rules use it as it is, and there is no demand for it.
+    p = Program("""
+    e(0,1). e(1,2). e(5,6).
+    path(X,X) += 1.
+    path(X,Z) += path(X,Y) * e(Y,Z).
+    goal += path(0,2).
+    """, '', 'goal.')
+
+    m = p.magic_templates()
+    demanded = {r.head.args[0].fn for r in m if r.head.fn == m.magic_fn}
+    assert demanded == {'goal', 'path'}
+    p.scc_solver(solver=2, magic=True).user_query('goal').assert_equal('goal += 1.')
