@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **The solvers are faster**, and there is only one implementation now. The default solver handles items with variables, and is still faster than
+  the one that did not. `solver=1` is the same, but refuses such items. On 84 test programs, solving takes 4.9 instead of 13.6 seconds.
+- An item that is waiting on the agenda keeps its place when it gets another update. On dense cycles, this takes far fewer steps, and the
+  result is more precise. The order of the steps changes, so the last digits of values can change, too.
+- `Program.is_range_restricted` is gone. It was only used to choose a solver.
+
 ## 0.10 (2026-12-28)
 
 This version is mostly about correct values. We compared the solvers and transformations on many random programs, and fixed what

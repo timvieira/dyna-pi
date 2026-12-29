@@ -1,10 +1,7 @@
-from dyna import Program, Rule, term, fresh, Product
+from dyna import Program, Rule, term, fresh
 from dyna.builtin import Builtins
 from arsenal.robust import timelimit, Timeout
 from semirings import Float
-
-
-tupleone = Product()
 
 
 class BaseSolver:
@@ -45,7 +42,7 @@ class BaseSolver:
         result = result.constant_folding().sort()
         return result
 
-    def lookup_vals(self, q):
+    def lookup_vals(self, q, was=None):
         raise NotImplementedError()
 
     def update(self, item, Δ):

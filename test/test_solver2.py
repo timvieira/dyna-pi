@@ -20,7 +20,7 @@ def test_lookup_by_relation():
     f(1). f(2). g(X,X) += 3. g(1,5) += 2.
     goal(1,1) += 3. goal(2,2) += 3. goal(1,5) += 2.
     """)
-    assert {x for r in s.relations.values() for x in r} == s.chart.keys()
+    assert {x for ix in (s.chart.ground, s.chart.open) for xs in ix.values() for x in xs} == s.chart.keys()
     assert s.user_query('g(X,Y)').metric(Program('g(X,X) += 3. g(1,5) += 2.')) == 0
 
     # an item that is a variable matches every query, and so does a query for F(1)
