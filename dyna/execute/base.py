@@ -27,7 +27,7 @@ class BaseSolver:
 
         self.interrupted = False
         self.initialized = set()
-        self.tol = tol
+        self.tol = min(tol, program.tolerance)
 
     def user_query(self, q, **kwargs):
         """
@@ -42,6 +42,7 @@ class BaseSolver:
         if not self.interrupted: self(**kwargs)
         result = Program([fresh(Rule(q, v)) for v in self.lookup_vals(q)],
                          semiring=self.Weight)
+        result.tolerance = self.program.tolerance
         result = result.constant_folding().sort()
         return result
 

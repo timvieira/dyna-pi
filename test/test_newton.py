@@ -1,6 +1,7 @@
 import numpy as np
 
-from dyna import Program, Symbol
+from dyna import Program, Symbol, Rule, Term, SolverLimitation
+import pytest
 from semirings import MinPlus
 
 
@@ -220,6 +221,54 @@ def test_nonlinear():
     b(0, 1) += 10.
     b(1, 1) += 22.
     """)
+
+
+# x = a + b*x*x has the least solution (1 - sqrt(1-4ab)) / 2b.  With 4ab = 1 it is a double root, the hardest case.
+@pytest.mark.parametrize('a, b', [(0.1, 1), (0.4, 0.6), (0.249999, 1), (0.25, 1), (0.5, 0.5), (1e-9, 1), (1e-5, 1e4), (2500, 1e-4),
+                                  (0.1, 2.5), (0.3, 1/1.2), (0.7, 1/2.8), (0.123, 1/0.492), (0.3, 1/1.2 - 1e-9), (0.3, 1/1.2 - 1e-13)])
+def test_quadratic_equation(a, b):
+    p = Program([Rule(Term('x'), a), Rule(Term('x'), b, Term('x'), Term('x'))], inputs='', outputs='x.')
+    [r] = p.newton()
+    # The solution of a double root is only as exact as the square root of the rounding error.
+    assert r.body[0] == pytest.approx(2*a / (1 + max(0, 1 - 4*a*b)**0.5), rel=1e-6 if 1 - 4*a*b < 1e-6 else 1e-9, abs=0)
+
+
+def iterate(step, x):
+    for _ in range(100000): x = step(*x)
+    return x[0]
+
+
+@pytest.mark.parametrize('src, want', [
+    # a small number times a large one
+    ('goal += 1000000 * x.  x += 0.0001 * y * y.  y += 0.01.', 0.01),
+    ('goal += 1000000000 * x * x * y.  x += 0.00001.  y += 0.0001.', 0.00001),
+    # mutual recursion
+    ('goal += 0.1.  goal += y * y.  y += 0.2.  y += goal * y.', iterate(lambda x, y: (.1 + y*y, .2 + x*y), (0, 0))),
+    # `t(X)` holds for every X, and `t(1)` and `t(2)` match it
+    ('goal += t(1) * t(2) * t(3).  t(X) += 0.2.  t(X) += t(X) * t(X) * t(1).  t(2) += 0.1.',
+     iterate(lambda g, s, t: (s*t*s, .2 + s**3, .3 + t*t*s), (0, 0, 0))),
+    # paths, by joining two of them.  It is finite if the weight times the golden ratio is at most 1/4.
+    ('goal += p(1,1).  p(X,Y) += 0.15 * e(X,Y).  p(X,Z) += p(X,Y) * p(Y,Z).  e(1,1). e(1,2). e(2,1).',
+     iterate(lambda a, b, c, d: (.15 + a*a + b*c, .15 + a*b + b*d, .15 + c*a + d*c, c*b + d*d), (0, 0, 0, 0))),
+])
+def test_nonlinear_recursion(src, want):
+    p = Program(src, inputs='', outputs='goal.')
+    [r] = p.newton().user_query('goal')
+    assert r.body[0] == pytest.approx(want, rel=1e-9, abs=0)
+
+
+@pytest.mark.parametrize('src', [
+    'x += 1.  x += 2*x.', 'x += 1.  x += x*x.', 'x += 0.3.  x += x*x.', 'x += 0.250001.  x += x*x.',
+    'x += y*z.  y += 1.  y += 3*y.  z += 1.', 'x += 0.4.  x += y*y.  y += 0.4.  y += x*x.  x += x*y.',
+    'x += p(1,1).  p(X,Y) += 0.16 * e(X,Y).  p(X,Z) += p(X,Y) * p(Y,Z).  e(1,1). e(1,2). e(2,1).',
+])
+def test_an_infinite_answer_is_not_a_finite_one(src):
+    with pytest.raises(SolverLimitation, match='infinite'): Program(src, inputs='', outputs='x.').newton()
+
+
+def test_negative_weights_are_allowed():
+    [r] = Program('x += 3.  x += -0.5 * x.', inputs='', outputs='x.').newton()
+    assert r.body[0] == pytest.approx(2)
 
 
 if __name__ == '__main__':
