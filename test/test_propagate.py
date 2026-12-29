@@ -2,6 +2,16 @@ from arsenal import colors
 from dyna import Program, Rule, term_vars, Subst, ConstraintPropagation
 
 
+def test_comparisons_wait_until_they_are_ground():
+    def contradicts(body):
+        [r] = Program(f'r(X,Y) += {body}.')
+        return ConstraintPropagation()(r.body) is None
+    assert contradicts('(X = 1) * (X != 1)') and contradicts('(X = c(1)) * (X != c(1))') and contradicts('(X = 3) * (X < 2)')
+    assert not contradicts('(X = 2) * (X != 1)')
+    assert not contradicts('(X != 1)') and not contradicts('(X = c(Y)) * (X != c(1))')
+    assert not contradicts('(X = c(s(Y),Y)) * (X != 1)')           # this did not end
+
+
 def test_rewrites():
 
     R = ConstraintPropagation(Program("""
@@ -195,7 +205,7 @@ def test_rewrites():
     # Below, are some very basic tests for built-in evaluation
     R0 = ConstraintPropagation('')
     test('goal(X) :- (X is 3 + 1).',
-         'goal(4) :- (4 is 3 + 1) * (4 = 4).', theory=R0)
+         'goal(4).', theory=R0)     # equations are solved, so there is no `4 = 4` left
 
     test('goal :- (11 is 3 + 1).',  # builtin-constraint fails
          None, theory=R0)

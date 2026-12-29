@@ -1,0 +1,604 @@
+\documentclass[11pt]{article}
+\usepackage[T1]{fontenc}\usepackage[utf8]{inputenc}
+\usepackage{lmodern,microtype,amsmath,amssymb,amsthm,xcolor,xspace,listings,booktabs,enumitem,natbib}
+\usepackage[margin=1in]{geometry}
+\usepackage[colorlinks,allcolors=darkraspberry]{hyperref}
+\usepackage[nameinlink,capitalise]{cleveref}
+% ---- colors and macros follow the thesis / arXiv:2512.23665
+\definecolor{darkraspberry}{rgb}{0.53,0.15,0.34}
+\definecolor{varcolor}{rgb}{0,.50,.18}
+\definecolor{opcolor}{rgb}{0,0,.65}
+\newcommand{\Prog}{\ensuremath{\mathcal{P}}\xspace}
+\newcommand{\BProg}{\ensuremath{\overline{\mathcal{P}}}\xspace}
+\newcommand{\BData}{\ensuremath{\overline{\mathcal{D}}}\xspace}
+\newcommand{\Herb}{\ensuremath{\mathbb{H}}\xspace}
+\newcommand{\Rules}{\ensuremath{\mathcal{R}}\xspace}
+\newcommand{\Types}{\ensuremath{\mathcal{S}}\xspace}
+\newcommand{\fn}[1]{\textsf{#1}}
+\newcommand{\Propagate}{\fn{propagate}\xspace}
+\newcommand{\Relax}{\fn{relax}\xspace}
+\newcommand{\Subtype}{\fn{subtype}\xspace}
+\newcommand{\Merge}{\fn{merge}\xspace}
+\newcommand{\Cut}{\fn{cut}\xspace}
+\newcommand{\Pull}{\fn{pull}\xspace}
+\newcommand{\vars}{\fn{vars}}
+\newcommand{\head}{\fn{head}}\newcommand{\body}{\fn{body}}
+\newcommand{\terms}{\fn{terms}}
+\newcommand{\close}[2]{\fn{close}_{#1}(#2)}
+\newcommand{\fail}{\ensuremath{\text{\ttfamily\color{opcolor}fail}}\xspace}
+\newcommand{\sub}{\sqsubseteq}
+\lstdefinelanguage{type}{
+  basicstyle=\ttfamily\small, columns=fullflexible, keepspaces=true, mathescape=true,
+  showstringspaces=false, commentstyle=\color{gray}\itshape, morecomment=[l]{\%},
+  alsoletter={0123456789_},
+  morekeywords=[1]{X,Y,Z,W,I,J,K,N,S,Xs,Ys,L,R,X1,X2,Y1,Y2}, keywordstyle=[1]\color{varcolor},
+  morekeywords=[2]{k,w,n,b,bs,ks,z,tree,params,p,q,r,c,d,ne}, keywordstyle=[2]\color{darkraspberry},
+  literate={<=>}{{{\color{opcolor}<=>}}}3 {<==}{{{\color{opcolor}<==}}}3 {:-}{{{\color{opcolor}:-}}}2
+           {<}{{{\color{opcolor}<}}}1 {beta}{{$\overline{\beta}$}}1 {gamma}{{$\overline{\gamma}$}}1
+           {fail}{{{\color{opcolor}fail}}}4 {true}{{{\color{opcolor}true}}}4}
+\lstset{language=type}
+\newcommand{\tinline}{\lstinline[language=type,basicstyle=\ttfamily]}
+\lstnewenvironment{typeex}{\lstset{language=type,xleftmargin=1.5em,aboveskip=.5\baselineskip,belowskip=.5\baselineskip}}{}
+\lstdefinelanguage{pseudo}{basicstyle=\sffamily\small,columns=fullflexible,keepspaces=true,mathescape=true,
+  morekeywords={def,for,in,while,if,return,else,and,true,false},keywordstyle=\bfseries,morecomment=[l]{\#},commentstyle=\color{gray}\itshape}
+\lstnewenvironment{algo}{\lstset{language=pseudo,xleftmargin=1.5em,aboveskip=.6\baselineskip,belowskip=.6\baselineskip}}{}
+\newtheorem{theorem}{Theorem}\newtheorem{lemma}[theorem]{Lemma}\newtheorem{proposition}[theorem]{Proposition}
+\theoremstyle{definition}\newtheorem{definition}[theorem]{Definition}\newtheorem{example}[theorem]{Example}
+\newcommand{\VCE}{VCE\xspace}
+
+\title{Type Analysis with Local Constraint Propagation}
+\author{\normalsize Draft --- authors to be set}
+\date{\normalsize 28 December 2026}
+\begin{document}
+\maketitle
+\begin{abstract}\noindent
+The type analysis of \citet{vce} infers a finite description of the items that a dynamic program can derive.
+Four of its steps rely on judgment calls: which propagation rules are safe to write, a subset test that can miss,
+a depth limit that forgets what it cuts, and no exact way to merge overlapping types.
+We show that one change addresses all four. Propagation rules may now run in both directions, but a rule may only
+\emph{build} a fact about a term that is already present. Propagation then always terminates, in polynomial time for fixed rules.
+It is also complete whenever the rules are \emph{local}, and a finite overlap check certifies this.
+Given locality, the subset test is exact for what the rules imply. Relaxing, merging, and cutting are then one operation, which returns the most
+specific type with a given head, and the finest disjoint cover of a set of types is unique.
+On 82 benchmark programs, a prototype is never less precise than the current implementation where both finish, and it is more precise on 12.
+With recursive types it proves the type of every argument that the program binds, which the current implementation does for 4 of 12 programs.
+\end{abstract}
+
+\section{Introduction}
+
+We assume the reader knows \citet{vce}, henceforth \VCE, and we keep its notation. Recall that a \emph{simple type} is a rule
+$\overline{h} \;\text{\tinline{:-}}\; c_1,\ldots,c_M$ whose constraints are built-in or parametric, that a type is a finite union
+\Types of simple types, and that abstract forward chaining iterates
+\[
+\Types \;\leftarrow\; \Relax(\Propagate(\fn{step}(\Types)))
+\]
+from $\Types=\emptyset$ until nothing changes. The analysis is sound, but \VCE is open about four rough edges.
+
+\begin{enumerate}[leftmargin=1.6em,itemsep=2pt]
+\item \textbf{Choosing rules (\S4.3).} The user must pick propagation rules that are sound, reasonably complete, and still terminate.
+  Nothing checks the last two.
+\item \textbf{The subset test (\S4.4).} \Subtype can miss a true subset relation. For example, the sound rule
+  \tinline{ks([X|Xs]) <== k(X), ks(Xs)} is left out because it would run forever.
+\item \textbf{Truncation (\S4.5).} A subterm below the depth limit $D$ becomes a fresh, unconstrained variable, which can stand for anything in \Herb.
+\item \textbf{Overlap (footnote 13).} Overlapping simple types are counted twice by the space analysis. The thesis version of the analysis
+  has a \Merge operation, but notes that its result may be a loose bound \citep{thesis}.
+\end{enumerate}
+
+\noindent
+The omitted rule in item 2 is the key to all four. It runs forever because, given \tinline{k(X)} and \tinline{ks(Xs)}, it derives
+\tinline{ks([X|Xs])}, then \tinline{ks([X,X|Xs])}, and so on. Nobody asked about those longer lists. So we keep the rule, and
+let it conclude \tinline{ks([X|Xs])} only when the term \tinline{[X|Xs]} already occurs.
+
+\paragraph{What is new.} The ingredients are known: local inference \citep{mcallester93,givan02}, saturation \citep{basin01}, the chase
+\citep{johnson84}, and anti-unification \citep{plotkin70}. The contribution is to put them together for this analysis: a small rule
+format that covers the examples in \VCE, a checkable condition under which propagation is complete (\cref{thm:local}), and the
+consequences for \Subtype, \Relax, \Merge, and truncation (\cref{sec:types}).
+We also compare a prototype with the current implementation (\cref{sec:evidence}).
+
+\section{Propagation Rules}\label{sec:rules}
+
+A set of propagation rules \Rules has two kinds of rules.
+
+\begin{itemize}[leftmargin=1.6em,itemsep=2pt]
+\item A \textbf{flat rule} $c \;\text{\tinline{<==}}\; c_1,\ldots,c_M$ with $M \ge 1$. All arguments are variables or constants, and each variable of $c$
+  appears in some $c_m$. The conclusion $c$ may be \fail.
+\item A \textbf{definition} $p(f(X_1,\ldots,X_n)) \;\text{\tinline{<=>}}\; c_1,\ldots,c_M$ says exactly when $p$ holds of a term built with $f$.
+  The $X_i$ are distinct, the arguments on the right are among them, and there is at most one definition for each pair $p,f$.
+  Here $n=0$ is allowed, and so are an empty right side, written \tinline{true}, and the right side \tinline{fail}.
+\end{itemize}
+
+\noindent These rules cover the running examples of \VCE:
+
+\begin{typeex}
+params: k; w; n; ks.
+k(s) <=> true.                      n(0) <=> true.
+ks([]) <=> true.                    ks([X|Xs]) <=> k(X), ks(Xs).
+fail <== k(X), n(X).
+(I < K) <== (I < J), (J < K).       fail <== (I < I).
+\end{typeex}
+
+\noindent
+A definition replaces the separate rules \tinline{k(X) <== ks([X|Xs])} and \tinline{ks(Xs) <== ks([X|Xs])}, and adds their converse.
+Trees work the same way:
+\begin{typeex}
+tree(node(X,L,R)) <=> k(X), tree(L), tree(R).
+\end{typeex}
+A deeper pattern can be split up with an extra parametric relation.
+
+\paragraph{Meaning.} A \emph{model} of \Rules chooses which parametric constraints are true, over all terms in \Herb, so that every rule holds and
+\fail is not derived. Built-ins such as \tinline{<} are treated in the same way, as relations about which we know only the rules.
+We write $s \sub t$ if every item of $s$ is an item of $t$ in every model. A simple type is \emph{empty} if it has no items in any model.
+We assume that \Herb has infinitely many constants that \Rules does not mention.
+
+\section{Local Propagation}\label{sec:local}
+
+Let $\terms(\cdot)$ be the set of all arguments, and all their subterms, in a set of constraints or a simple type, together with the constants
+that appear in \Rules. Fix a set of terms $T \supseteq \terms(C)$ that is closed under subterms. Then $\close{T}{C}$ is the smallest set
+that contains $C$ and is closed under three steps:
+
+\begin{itemize}[leftmargin=1.6em,itemsep=2pt]
+\item \textbf{Flat.} If all premises of an instance of a flat rule are present, add its conclusion.
+\item \textbf{Take apart.} If $p(f(t_1,\ldots,t_n))$ is present and has a definition, add the right side.
+\item \textbf{Build.} Let $t = f(t_1,\ldots,t_n)$. If $p(t)$ has a definition whose right side is present, \emph{and} $t \in T$, add $p(t)$.
+\end{itemize}
+
+\begin{algo}
+def propagate($s$):
+    $L$ $\leftarrow$ close$_T$(body($s$))   where $T$ = terms($s$)
+    return $\emptyset$ if fail $\in$ $L$ else (head($s$) :- $L$)
+\end{algo}
+
+\begin{example}
+Take the type \tinline{item([X,Y]) :- k(X), k(Y)}. Its terms are \tinline{X}, \tinline{Y}, \tinline{[]}, \tinline{[Y]}, \tinline{[X,Y]}, and the constants of
+\Rules. Building gives \tinline{ks([])}, then \tinline{ks([Y])}, then \tinline{ks([X,Y])}, and stops, because no longer list occurs.
+\end{example}
+
+\begin{lemma}\label{lem:basic}
+\textup{(a)} Every constraint in $\close{T}{C}$ has its arguments in $T$. So $\close{T}{C}$ has at most $\sum_c |T|^{\mathrm{arity}(c)}$ members, summing over the
+relations $c$, and for fixed \Rules it is computed in time polynomial in $|T|$.
+\textup{(b)} For any substitution $\sigma$, if $T\sigma \subseteq T'$, then $\close{T}{C}\sigma \subseteq \close{T'}{C\sigma}$.
+\end{lemma}
+\begin{proof}
+(a) Flat steps reuse arguments or constants of \Rules, since each variable of the conclusion appears in a premise. Taking apart yields subterms. Building is restricted to $T$.
+(b) Apply $\sigma$ to each step of the derivation.
+\end{proof}
+
+\noindent
+Termination therefore needs no judgment call. What remains is whether the restriction on building loses anything. Write $\close{\infty}{C}$ for the
+unrestricted version, where $T$ is all terms.
+
+\begin{definition}[Local]\label{def:local}
+\Rules is \emph{local} if, for all $C$ and all subterm-closed $T \supseteq \terms(C)$, either $\fail \in \close{T}{C}$, or
+$\fail \notin \close{\infty}{C}$ and the two closures contain the same constraints over $T$.
+\end{definition}
+
+\noindent
+In words: if a fact follows, it follows without mentioning any term that is not already on the table.
+This is the subterm restriction of \citet{givan02}. If it fails, the analysis remains sound but may miss facts.
+
+\begin{example}\label{ex:nonlocal}
+Add two rules about a new relation \tinline{z}, saying that every \tinline{ks} is also an \tinline{n}:
+\begin{typeex}
+n(X) <== ks(X).
+n([X|Xs]) <=> z(X).
+\end{typeex}
+(For this example, drop the rule that makes \tinline{k} and \tinline{n} disjoint.)
+From \tinline{k(X)} and \tinline{ks(Xs)} it follows that \tinline{z(X)}: build \tinline{ks([X|Xs])}, conclude \tinline{n([X|Xs])}, and take it apart.
+But this detour passes through \tinline{[X|Xs]}, so local propagation misses \tinline{z(X)} unless that term occurs. Adding the shortcut
+\tinline{z(X) <== k(X), ks(Xs)} restores locality.
+\end{example}
+
+\subsection{The overlap check}
+
+The example shows the only way to lose a fact: one step builds a term, a flat rule moves the fact to another relation, and the result no longer needs the term.
+There are finitely many such combinations.
+
+\begin{definition}[Overlap]\label{def:overlap}
+Choose a flat rule, a nonempty set of its variables, and a function symbol $f$ with $n \ge 1$ arguments. Replace the chosen variables by one variable $Y$.
+This is an \emph{overlap} if each premise that mentions $Y$ has the form $p(Y)$ where $p(f(Y_1,\ldots,Y_n))$ has a definition.
+Let $P$ be the premises, with each such $p(Y)$ replaced by the right side of its definition, and let $T_P = \terms(P) \cup \{Y_1,\ldots,Y_n\}$.
+The overlap is \emph{joinable} if $\close{T_P}{P}$ contains \fail or contains
+\begin{itemize}[leftmargin=1.6em,itemsep=0pt]
+\item the conclusion, if it does not mention $Y$; or
+\item the right side of the definition of $q(f(Y_1,\ldots,Y_n))$, if the conclusion is $q(Y)$ and such a definition exists.
+\end{itemize}
+Otherwise it is \emph{critical}.
+\end{definition}
+
+\begin{theorem}[Overlap check]\label{thm:local}
+If every overlap of \Rules is joinable, then \Rules is local. Conversely, if some overlap is critical and its conclusion either does not mention $Y$ or is
+$q(Y)$ with $q(f(\cdot))$ defined, then \Rules is not local.
+\end{theorem}
+\begin{proof}
+Let $L=\close{T}{C}$ with $\fail\notin L$. A derivation in $\close{\infty}{C}$ uses finitely many terms, and we can add them to $T$ one at a time, smallest first.
+So it is enough to add a single term $w=f(w_1,\ldots,w_n)\notin T$ with every $w_i \in T$. If $w$ is a constant, then \Rules does not mention it.
+Let
+\[
+M \;=\; L \,\cup\, \{\, p(w) : p(w) \text{ has a definition whose right side is contained in } L \,\}.
+\]
+We show that $M$ is closed under the three steps for $T\cup\{w\}$ and lacks \fail. Then $\close{T\cup\{w\}}{C}\subseteq M$, and $M$ agrees with $L$ on $T$.
+
+\emph{Take apart} and \emph{build} hold by the definition of $M$, since the right side for $w$ mentions only the $w_i\in T$, and the premises for any other term lie in $L$.
+
+\emph{Flat.} Consider an instance whose premises are in $M$. If none mentions $w$, they are in $L$, and so is the conclusion.
+Otherwise let $Y$ stand for the variables that are mapped to $w$. Members of $M$ that mention $w$ have the form $p(w)$ with a definition, so this is an overlap.
+Its premises $P$, instantiated, are all in $L$. The overlap is joinable, so by \cref{lem:basic}(b) the instantiated conclusion, or the right side of its definition, is in $L$.
+(If instead $\fail\in\close{T_P}{P}$, then $\fail\in L$, a contradiction.) Hence the conclusion is in $M$, and it is not \fail.
+
+For the converse, take $C=P$ and $T=T_P$. By assumption $\close{T_P}{P}$ lacks \fail and lacks some constraint $g$ over $T_P$ (or $g=\fail$). But $g\in\close{\infty}{P}$:
+build each $p(f(Y_1,\ldots,Y_n))$, apply the flat rule, and take the conclusion apart if needed.
+\end{proof}
+
+\noindent
+The proof also shows what a larger set of terms can add.
+
+\begin{lemma}[Build-up]\label{lem:build}
+Suppose that every overlap is joinable, and that $\fail\notin L=\close{T}{C}$ where $T \supseteq \terms(C)$ is closed under subterms. Then a constraint $c$ is in $\close{\infty}{C}$ if and only if
+$c\in L$, or $c=p(t)$ with $t\notin T$ and a definition whose whole right side is in $\close{\infty}{C}$.
+\end{lemma}
+\begin{proof}
+Each term added in the proof of \cref{thm:local} contributes only constraints of the second kind.
+\end{proof}
+
+\noindent
+The check runs once for each \Rules, before any program is analyzed. When it fails, it names the culprit: the missing constraint $g$ and the premises $P$.
+In \cref{ex:nonlocal} it reports exactly the shortcut \tinline{z(X) <== k(X), ks(Xs)}. The missing rule can be added and the check repeated.
+As with completion of a rewriting system, this may not terminate, and a missing rule may fall outside our format. In that case the user
+gets a warning about precision, not a wrong answer.
+The remaining critical overlaps, whose conclusion mentions $Y$ without a definition to take it apart (such as \tinline{e(X,X) <== ks(X)}), are conservative warnings and may be harmless.
+
+The rules in \cref{sec:rules} pass. Transitivity has no overlaps, because \tinline{<} has no definitions, and
+\tinline{fail <== k(X), n(X)} has none, because neither relation is defined on a function symbol with arguments.
+
+\section{Exact Operations on Simple Types}\label{sec:types}
+
+From here on, every overlap of \Rules is joinable. A constraint $c$ \emph{follows from} a nonempty simple type $s$ if $c\in\close{\infty}{\body(s)}$.
+By locality, this is decided by local propagation with $T=\terms(s)\cup\terms(c)$. As in \VCE, a simple type is \emph{relaxed} if the variables of each constraint appear in the head.
+
+\begin{proposition}[Subtype]\label{prop:sub}
+Let $s$ be a nonempty simple type and let $t$ be relaxed. Then $s \sub t$ if and only if there is a substitution $\theta$ with $\head(t)\theta=\head(s)$ such that
+each constraint of $\body(t)\theta$ follows from $s$. Also, $s$ is empty if and only if $\Propagate(s)=\emptyset$.
+\end{proposition}
+\begin{proof}
+($\Leftarrow$) Each propagation step holds in every model. ($\Rightarrow$) Replace the variables of $s$ by distinct constants that appear nowhere else, and call a constraint true if it follows from $s$.
+This is a model: it is closed under the rules in both directions, and by locality it lacks \fail unless $\Propagate(s)=\emptyset$.
+In this model $\head(s)$ is an item of $s$, so it is an item of $t$. That gives $\theta$. It is unique, because the variables of $t$ all appear in its head.
+\end{proof}
+
+\begin{algo}
+def subtype($s$, $t$):                         # assumes $t$ is relaxed
+    $\theta$ $\leftarrow$ match(head($t$), head($s$))
+    return $\theta$ $\neq$ $\emptyset$ and body($t$)$\theta$ $\subseteq$ close$_T$(body($s$))   where $T$ = terms($s$) $\cup$ terms($t\theta$)
+\end{algo}
+
+\noindent
+This replaces the \fn{intersect}-and-compare test of \VCE, and it misses nothing that the rules imply. If $s$ is already propagated, a lookup in $\body(s)$ usually settles it.
+``Least'' below always means least under $\sub$, that is, most specific.
+
+\subsection{One operation: pulling constraints back to a head}
+
+Relaxing, merging, and truncating all choose a new, more general head, and then ask what is still known about it. Let $h$ be the new head. Let $s_1,\ldots,s_m$ be nonempty simple types with
+substitutions $\sigma_1,\ldots,\sigma_m$ such that $h\sigma_i=\head(s_i)$. We keep each constraint on the variables of $h$ that is known on every side:
+\[
+\Pull(h;\; s_1/\sigma_1,\ldots,s_m/\sigma_m) \;=\; \bigl(h \;\text{\tinline{:-}}\; \{\, c : \vars(c)\subseteq\vars(h),\; c\sigma_i\in\body(\Propagate(s_i)) \text{ for all } i \,\}\bigr).
+\]
+This set is finite, because $c$ is no larger than $c\sigma_1$. It is found by undoing $\sigma_i$ in the propagated constraints. In practice we omit constraints that hold without assumptions, such as \tinline{ks([])}.
+
+\begin{lemma}[Pull-back]\label{lem:pull}
+Let $t=\Pull(h;\, s_1/\sigma_1,\ldots,s_m/\sigma_m)$. If $\vars(c)\subseteq\vars(h)$ and $c\sigma_i$ follows from $s_i$ for all $i$, then $c$ follows from $t$.
+\end{lemma}
+\begin{proof}
+By induction on the size of $c$. If every $c\sigma_i$ is in $\body(\Propagate(s_i))$, then $c\in\body(t)$. Otherwise some $c\sigma_i$ is not, so by \cref{lem:build} it is $p(w)$ with a definition, where $w\notin\terms(s_i)$.
+Then $c=p(x)$ with $x\sigma_i=w$. If $x$ were a variable, it would appear in $h$, and $w$ would be a subterm of $\head(s_i)$, a contradiction. So $x=f(x_1,\ldots,x_n)$, and $p$ has a definition for $f$.
+Take apart $c\sigma_j$ for each $j$: every constraint $c'$ on the right side for $p(x)$ has $c'\sigma_j$ following from $s_j$. By induction each $c'$ follows from $t$. Building gives $c$.
+\end{proof}
+
+\noindent
+The lemma says that \Pull loses nothing, even about terms that no $s_i$ contains: such a fact can be rebuilt from its parts.
+
+\paragraph{Relaxation.}
+$\Relax(s)=\Pull(\head(s);\, s/\mathrm{id})$. This is the \Relax of \VCE applied to the propagated type.
+
+\begin{proposition}\label{prop:relax}
+$\Relax(s)$ is the least relaxed type above $s$.
+\end{proposition}
+\begin{proof}
+Let $u$ be relaxed and $s\sub u$ via $\theta$. For $c\in\body(u)$, the variables of $c\theta$ appear in $\head(u)\theta=\head(s)$, and $c\theta$ follows from $s$. By \cref{lem:pull} it follows from $\Relax(s)$. So $\Relax(s)\sub u$.
+\end{proof}
+
+\paragraph{Merging.}
+To generalize two terms, \citet{plotkin70} keeps the structure on which they agree and introduces one variable for each \emph{pair} of subterms on which they disagree. The same pair always
+gets the same variable. We assume that $s$ and $t$ share no variables.
+
+\begin{algo}
+def merge($s$, $t$):
+    $h$, $\sigma$, $\tau$ $\leftarrow$ generalize(head($s$), head($t$))       # each new variable $Z$ stands for a pair ($Z\sigma$, $Z\tau$)
+    return pull($h$; $s/\sigma$, $t/\tau$)
+\end{algo}
+
+\begin{theorem}[Merge]\label{thm:merge}
+$\Merge(s,t)$ is the least relaxed type above both $s$ and $t$.
+\end{theorem}
+\begin{proof}
+It is above both, via $\sigma$ and $\tau$. Let $u$ be relaxed and above both, via $\theta_1$ and $\theta_2$. Let $\theta$ map each variable $V$ of $u$ to the generalization of
+$V\theta_1$ and $V\theta_2$, using the same table of pairs. Generalization commutes with function symbols, so $\head(u)\theta=h$. For $c\in\body(u)$, the variables of $c\theta$ appear in $h$, and
+$c\theta\sigma=c\theta_1$ follows from $s$ and $c\theta\tau=c\theta_2$ follows from $t$. By \cref{lem:pull}, $c\theta$ follows from $\Merge(s,t)$. So $\Merge(s,t)\sub u$.
+\end{proof}
+
+\begin{example}
+Merging \tinline{item([X]) :- k(X)} with \tinline{item([X,Y]) :- k(X), k(Y)} gives
+\begin{typeex}
+item([X|Xs]) :- k(X), ks(Xs).
+\end{typeex}
+Here \tinline{Xs} stands for the pair \tinline{[]}, \tinline{[Y]}. Building supplies \tinline{ks([])} and \tinline{ks([Y])}, so \tinline{ks(Xs)} is kept.
+Without building, the result would be only \tinline{item([X|Xs]) :- k(X)}.
+\end{example}
+
+\paragraph{Disjoint covers.}
+Two simple types \emph{overlap} if their \fn{intersect} is nonempty, which \Propagate decides. A \emph{disjoint cover} of \Types is a set of relaxed types, no two of which overlap, such that each member of \Types is
+below one of them. The following loop computes one.
+
+\begin{algo}
+def disjoint($\mathcal{S}$):
+    while two members $s$, $t$ of $\mathcal{S}$ overlap: replace $s$ and $t$ by merge($s$, $t$)
+    return $\mathcal{S}$
+\end{algo}
+
+\begin{theorem}[Unique finest cover]\label{thm:disjoint}
+\fn{disjoint}$(\Types)$ is below every disjoint cover of \Types. Hence it does not depend on the order of the merges, up to renaming variables and equivalence of types.
+\end{theorem}
+\begin{proof}
+Let $\mathcal{U}$ be a disjoint cover. We show that each type in the loop stays below some member of $\mathcal{U}$. This holds at the start. If $s \sub u$ and $t\sub u'$ overlap, then $u$ and $u'$ overlap, so $u=u'$. By \cref{thm:merge}, $\Merge(s,t)\sub u$.
+Two results of the loop are disjoint covers, so each is below the other. Their members are nonempty and disjoint within each result, so they match up one to one.
+\end{proof}
+
+\noindent
+The scan must restart after each merge, because a merged type can overlap one that was already passed.
+A disjoint cover removes the double counting of footnote 13. It may also cover more items than \Types did, so the space bound is not always smaller.
+
+\paragraph{Truncation that keeps the facts.}
+To cut $s$ at depth $D$, replace each subterm of $\head(s)$ at that depth, other than constants, by a variable, using the same variable for equal subterms. This gives a head $h$ and a substitution $\sigma$ with $h\sigma=\head(s)$.
+Instead of leaving the new variables free, let $\Cut_D(s)=\Pull(h;\, s/\sigma)$.
+
+\begin{proposition}\label{prop:cut}
+$\Cut_D(s)$ is the least relaxed type above $s$ among those whose head is $h$.
+\end{proposition}
+\begin{proof}
+The substitution with $h\sigma=\head(s)$ is unique. So if $u$ has head $h$ and $s\sub u$, then $c\sigma$ follows from $s$ for each $c\in\body(u)$, and \cref{lem:pull} applies.
+\end{proof}
+
+\noindent
+Choosing $D$ is still a heuristic. What changes is that a cut costs only the shape of the term, not the facts about it.
+
+\subsection{Two practical limits on constraints}\label{sec:practical}
+
+\paragraph{Deep constraints.} A constraint may mention a term that is deeper than any in the head. To guarantee termination, $\Cut_D$ also drops constraints that mention a term deeper than $D$. This is sound, but \cref{prop:cut} then holds only up to that depth.
+
+\paragraph{Variable-free constraints.} A constraint such as \tinline{w(papa)} can say something, because it may be false in some models. But each combination of such conditions gives a separate type.
+On a CKY program with a built-in grammar of 35 rules (\texttt{cky+grammar}), this made the analysis run past our time limit, and without them it takes a fraction of a second. So in the experiments we drop them, as the current implementation does.
+This is sound, but \Relax is then no longer the least: from \tinline{goal(a) :- p(a)} it keeps only \tinline{goal(a)}, which is not below \tinline{goal(X) :- p(X)}.
+
+\section{The Algorithm}\label{sec:algo}
+
+The outer loop is that of \VCE, with the operations above.
+
+\begin{algo}
+def step$^*$():
+    $\mathcal{S}$ $\leftarrow$ $\emptyset$
+    while true:
+        $\mathcal{S}'$ $\leftarrow$ $\mathcal{S}$
+        for $s$ in step($\mathcal{S}$):
+            if propagate($s$) $\neq$ $\emptyset$:
+                $s$ $\leftarrow$ cut$_D$(relax($s$))
+                if not any(subtype($s$, $t$) for $t$ in $\mathcal{S}'$):
+                    $\mathcal{S}'$ $\leftarrow$ $\{t \in \mathcal{S}'$ : not subtype($t$, $s$)$\}$ $\cup$ $\{s\}$
+        $\mathcal{S}'$ $\leftarrow$ disjoint($\mathcal{S}'$)        # optional
+        if $\mathcal{S}'$ = $\mathcal{S}$: return $\mathcal{S}$
+        $\mathcal{S}$ $\leftarrow$ $\mathcal{S}'$
+\end{algo}
+
+\begin{theorem}\label{thm:algo}
+\textup{(a)} If \fn{step}$^*$ returns \Types, then \Types contains every item that \Prog can derive from any input of type \BData.
+\textup{(b)} With a depth limit $D$, it terminates.
+\textup{(c)} Without a depth limit, without \fn{disjoint}, and with variable-free constraints kept, if it terminates, its result is the least set of relaxed types closed under \fn{step}, whatever the order in which types are processed.
+\end{theorem}
+\begin{proof}
+(a) Each operation returns a type above its input, so \Types is closed under the abstract step, and the soundness argument of \VCE applies.
+(b) Up to renaming, there are finitely many heads of depth at most $D$ over the symbols of \BProg, \BData, and \Rules, and finitely many constraints of depth at most $D$ over their variables.
+The covered set only grows, and it grows strictly at each iteration but the last.
+(c) Write $\Types\sub\Types'$ if each member of \Types is below a member of $\Types'$. Composing the substitutions of \cref{prop:sub} shows that $\Types\sub\Types'$ implies $\fn{step}(\Types)\sub\fn{step}(\Types')$,
+and \cref{prop:relax} gives the same for \Relax. So by induction, \Types stays below every set of relaxed types closed under \fn{step}.
+\end{proof}
+
+\noindent
+Part (c) relies on an exact subset test. With an incomplete one, the result can depend on which of two equivalent types is met first.
+It also need not hold with $\Cut_D$: when equal subterms sit at different depths, only one of them may be cut, and the equality between them is lost.
+
+\section{Examples and Evidence}\label{sec:evidence}
+
+We wrote a small prototype of the whole algorithm (about 350 lines of Python). We first look at three programs, comparing it with the same code
+restricted to the one-way rules and unconstrained truncation of \VCE. This baseline is our reimplementation, not the released system.
+
+\paragraph{CKY.} Both versions infer the type in \VCE, \tinline{beta(X,I,K) :- k(X), n(I), n(K), I < K}.
+
+\paragraph{A shift-reduce recognizer.} The first argument of \tinline{conf} is a stack of nonterminals.
+\begin{typeex}
+conf([], 0).
+conf([X|S], K) :- conf(S, I), gamma(X, W), word(W, I, K).
+conf([X|S], K) :- conf([Z,Y|S], K), gamma(X, Y, Z).
+\end{typeex}
+With $D=3$, the baseline infers the first line below and forgets what the rest of the stack holds. The new analysis infers the second.
+\begin{typeex}
+conf([X|Xs], K) :- k(X), n(K), 0 < K.               % baseline
+conf([X|Xs], K) :- k(X), ks(Xs), n(K), 0 < K.       % new
+\end{typeex}
+Both also infer \tinline{conf([], 0)}.
+
+\paragraph{Bit strings.} The thesis uses this program to show truncation at work, and obtains a precise type only after the user supplies \tinline{bitstring(Xs) :- bs(Xs)} as a starting point.
+\begin{typeex}
+bitstring([]).
+bitstring([0|Xs]) :- bitstring(Xs).
+bitstring([1|Xs]) :- bitstring(Xs).
+\end{typeex}
+Given the definition of \tinline{bs}, the new analysis finds that type by itself at $D=1$, while the baseline returns \tinline{bitstring(X)} with no constraint.
+At $D=3$, both list the short strings separately, and the new analysis adds \tinline{bs(Xs)} to each tail.
+So a good choice of depth still matters.
+
+\subsection{Comparison with the current implementation}
+
+We ran the prototype against the type analysis in \texttt{dyna-pi} on three sets of programs, with the same depth limit (5 unless a test sets its own).
+
+\begin{itemize}[leftmargin=1.6em,itemsep=2pt]
+\item \textbf{Paper:} the two examples that \VCE works through, CKY and min-cost path.
+\item \textbf{Tests:} the 57 type analyses that we recorded while running part of the test suite of \texttt{dyna-pi}. Of these, 18 have hand-written propagation rules, and 3 of those have rules that take lists apart.
+\item \textbf{Benchmarks:} 82 programs collected for earlier work on Dyna, including variants of CKY, Earley, dependency parsing, HMMs, edit distance, and shortest path.
+  They declare no types, so we generated them: each argument of each input gets its own parametric relation, and a relation \tinline{bound} says that a term is ground.
+  It has a definition for every constant and function symbol in the program.
+\end{itemize}
+
+\noindent
+Two results are compared with \Subtype in both directions, leaving out the marks for unbound variables and variable-free constraints. All rule sets fit the format of \cref{sec:rules} and pass the overlap check.
+
+\begin{table}[t]\centering\small
+\begin{tabular}{@{}lrrrrr@{}}\toprule
+ & Programs & Same & New is sharper & Incomparable & No comparison\\\midrule
+Paper & 2 & 2 & 0 & 0 & 0\\
+Tests & 57 & 55 & 1 & 1 & 0\\
+Benchmarks & 82 & 68 & 12 & 0 & 2\\\bottomrule
+\end{tabular}
+\caption{The prototype against the current type analysis in \texttt{dyna-pi}.}\label{tab:bench}
+\end{table}
+
+\paragraph{Precision.} \Cref{tab:bench} shows the results. The gains are real but modest. Most say that a variable that stands for the rest of a list, or for a term that was cut off, is ground.
+For example, in Earley's algorithm the new analysis knows that the list of categories still to be found is ground. In \texttt{bad-split-head-J} it is that two variables under a function symbol are ground.
+The one incomparable case is a rule with \tinline{X is 1+1}: the current analysis evaluates it, and the prototype does not.
+
+\paragraph{Correctness.} To check for wrong types, we derived items directly, by forward chaining on the data of each benchmark, or on small random models of \Rules for the other programs.
+All 166,983 items, from 133 of the 141 programs, were covered by the inferred types. The chaining was cut off after six rounds, or 3,000 items per run, so this is a test and not a proof.
+
+\paragraph{Cost.} On the 80 benchmarks that both can analyze, the prototype took 0.7 seconds in total, against 8.8 for the current analysis. This is only a rough comparison, because the prototype has fewer features.
+Two programs exceeded the limits (25 seconds for the prototype, 60 for the current analysis). \texttt{dop}, which builds parse trees, exceeded both, probably because there are so many tree shapes up to depth 5. \texttt{binomial}, which uses arithmetic, exceeded only the second.
+
+\paragraph{What the comparison taught us.} An earlier version of \Relax kept only constraints whose arguments are subterms of the head. It was less precise than \VCE on two programs, where it lost constraints such as \tinline{X < 10} and one about a compound term.
+The rule of \VCE is the right one, and \cref{lem:pull} is the reason that it works. The same comparison showed the cost of variable-free constraints (\cref{sec:practical}).
+
+\subsection{Recursive types without annotations}\label{sec:auto}
+
+The generated types above are opaque. For a stronger test we took recursive types from \texttt{dyna-refunc}, a separate system that infers them from the program alone, by unification:
+arguments that share a variable have the same type, and a type is recursive if it contains itself. Each inferred type gives a parametric relation, with a definition for each of its constructors.
+For \texttt{path-list}, for example, this recovers the rules for lists of vertices. It also gives \tinline{beta} a second list type that lacks a rule for \tinline{[]}, since the program never uses an empty list there. The question is then whether the analysis can prove that the program is well typed.
+
+Twelve benchmarks have recursive types and finish at small depths: programs over lists, trees, and Peano numbers. All of the rule sets pass the overlap check.
+At depths 2, 3, and 5, the new analysis proved the type of \emph{every} argument, except those that the program itself leaves unbound (such as $I$ in \tinline{phrase(X,Ys,I,I) :- rewrite(X,Ys)}).
+The current implementation did so for 4 of the 12: Aho--Corasick, Knuth--Morris--Pratt, Earley, and Stolcke. In the other 8 it lost the type of what truncation cut off.
+(\texttt{dop} is one of the 8, and finishes only at depths 2 and 3.)
+
+\subsection{Variations on the types}\label{sec:vary}
+
+We also wrote types by hand for 16 of the benchmarks, in 91 variations, and compared the results within each program. \Cref{tab:vary} shows some of them.
+We ran list and tree programs at depths 1 and 3, and the others at depth 5. The new analysis was never less precise than the current implementation. At depths 3 and 5 it was sharper in 31 of 91 runs, all on lists, trees, or numbers.
+(We leave depth 1 out of this count, because the current implementation then replaces even plain variables.) All 537,123 items derived from random models were covered.
+
+\begin{table}[t]\centering\small
+\begin{tabular}{@{}p{.42\textwidth}p{.52\textwidth}@{}}\toprule
+Change to the types & What the analysis then finds\\\midrule
+\textbf{CKY}: words have $I<K$ & Every phrase has $I<K$. Without the transitivity rule, this is lost entirely.\\
+Preterminals are apart from nonterminals & Preterminals span adjacent positions, and the unary rule is dead.\\
+Grammar has only $k \to t\,k$ & No phrase of type $k$ and no \texttt{goal}: the recursion has no base case.\\
+Words join even and odd positions; $k\to t\,t$ & Phrases of type $k$ join positions of equal parity, so a sentence of odd length has no parse.\\
+\textbf{Arc-standard}: words have $I<K$ & In \texttt{b(I,H,K)}, the head has $I = H$ or $I < H < K$.\\
+Arc scores written the wrong way round & Both reduce rules are dead, but \texttt{goal} is still possible, for one word.\\
+\textbf{Edit distance}: no insertion scores & The insertion rule is dead, and so is the border \texttt{align(0,J)} with $0<J$.\\
+\textbf{HMM}: states and positions both alternate & State type and position parity move together, and \texttt{goal} is impossible at even length.\\
+\textbf{Bar-Hillel}: bigrams over $k$, not $t$ & Two phrases can never combine.\\
+\textbf{Earley}: right sides hold only nonterminals & The scan rule is dead. \texttt{goal} remains, through empty right sides.\\
+\textbf{Parity on Peano numbers}: \texttt{ev(s(X)) $\Leftrightarrow$ od(X)}, \texttt{od(s(X)) $\Leftrightarrow$ ev(X)}, disjoint & No number is both even and odd, so \texttt{goal} is impossible. The current implementation does not find this at any depth we tried.\\\bottomrule
+\end{tabular}
+\caption{Some variations on the types of benchmark programs.}\label{tab:vary}
+\end{table}
+
+\paragraph{A refined type can replace depth.}
+In \texttt{hmm-list}, let the input be the empty list. The program derives items only for non-empty lists, so \tinline{goal} is impossible. At depth 3 the analysis sees this from the shape of the lists.
+At depth 1 it sees only lists of words, \tinline{ws(Xs)}, and misses it. Adding a relation for non-empty lists fixes this:
+\begin{typeex}
+nws([X|Xs]) <=> w(X), ws(Xs).     nws([]) <=> fail.     ws(X) <== nws(X).
+\end{typeex}
+and the same for tags. The analysis then infers \tinline{beta(X,Y) :- nws(X), nts(Y)} at depth 1, and \tinline{goal} is impossible. The result is a single type, where depth 3 needs one for each short list.
+The same holds for matching with non-empty patterns.
+
+\paragraph{A missing case means ``unknown''.}
+If a list type has no rule for \tinline{[]}, then \tinline{[]} is not excluded: nothing is known about it. We made this mistake ourselves. For Earley's algorithm we wrote a type for lists with one symbol of type \tinline{p}, but did not say that its tail cannot be a longer list.
+The analysis then correctly returned no constraint on the list at all. Stating the impossible cases, with \tinline{fail} on the right side, restored the types, and also showed that \tinline{goal} was impossible for that grammar.
+
+
+The prototype now warns about this. A case $p(f(\ldots))$ is a candidate if the rules do not define it, although $f$ occurs where a $p$ is expected, judging by shared variables and constructors. Most candidates are harmless. So we call a case \emph{relevant} if settling it either way,
+as \tinline{true} or as \tinline{fail}, would make the inferred types sharper. That takes two more runs of the analysis for each candidate, and at most 0.06 seconds in total for each of our programs.
+To test the warning, we deleted each case of each rule set in turn, for the variations that had no warning to begin with. Of 173 deletions that made the types less precise, 171 gave a warning that named the deleted case.
+Of the 63 that did not, 35 gave a warning too. There the deleted rule itself added nothing, but stating the case more strongly, as \tinline{fail} or as \tinline{true}, would.
+Without deletions, there was no warning for the 57 test analyses, and for 10 of the 147 runs of the variations: 4 are the mistake above, and in the other 6 the missing case is impossible but we had not said so.
+
+\paragraph{Disjointness is not free.}
+In \texttt{path-list} on a bipartite graph, the analysis finds two alternating list types, \tinline{beta(X) :- as(X)} and \tinline{beta(X) :- bs(X)}. Nothing says that they are disjoint, so \fn{disjoint} merges them, and all is lost: \tinline{beta(X)}.
+Adding \tinline{fail <== as(X), bs(X)} keeps them apart. The analysis cannot find that fact by itself, because it needs a case split on the list.
+
+\subsection{Random tests of the theorems}
+
+We also tested the claims on 9,000 random cases (and the converse of \cref{thm:local} on 3,000 more): random rule sets with constructors of one and two arguments, and random types over them. Variable-free constraints were kept. The reference
+is the same propagation run over a larger set of terms (up to 90 terms for most tests, not all of \Herb), so the tests check the theorems rather than the shared propagation code. \Cref{tab:tests} shows the results. No test contradicted a theorem.
+About 3,700 of the upper bounds mention a compound term that their head does not contain, which is the case that needs \cref{lem:pull}.
+
+\begin{table}[t]\centering\small
+\begin{tabular}{@{}llrr@{}}\toprule
+Claim & What was compared & Tests & Failures\\\midrule
+\Cref{thm:local}, forward & local vs.\ larger closure, rules that pass the check & 6,178 & 0\\
+\Cref{thm:local}, converse & critical overlaps that lose a fact & 620 & 0\\
+\Cref{prop:sub} & \Subtype vs.\ reference (half are subtypes) & 5,618 & 0\\
+\Cref{prop:relax} & \Relax is below a random relaxed upper bound & 31,469 & 0\\
+\Cref{thm:merge} & \Merge is below a random relaxed upper bound & 29,867 & 0\\
+\Cref{prop:cut} & $\Cut_D$ implies each random valid constraint & 4,085 & 0\\
+\Cref{thm:disjoint} & same cover for three random orders & 5,618 & 0\\\bottomrule
+\end{tabular}
+\caption{Random tests of the prototype. ``Random upper bound'' means a random relaxed type that the reference confirms is above the input.}\label{tab:tests}
+\end{table}
+
+\paragraph{Status in the Dyna implementation.} The method is now implemented in \texttt{dyna-pi}: two-way local propagation, the overlap check, the exact \Merge and \Cut, and a disjoint cover that rescans after each merge.
+``Current implementation'' elsewhere in this paper means the version before that. The implementation differs from the prototype in four ways.
+It solves equations, so it also handles functional dependencies, and the overlap check covers them.
+It evaluates built-ins.
+It allows definitions of relations with several arguments and nested patterns, but the check does not cover those.
+And its definitions are \emph{closed}: a missing case means \fail, not ``unknown''. This replaces the warning about missing cases in \cref{sec:vary}.
+A note in the repository (\texttt{docs/local-propagation.md}) adapts the proofs.
+
+In 830 runs on the benchmarks and the variations, at several depths, the new version was sharper than the old one in 222 and never less precise. The same 10 runs timed out with both. The rest took 20.8 seconds instead of 34.0.
+
+\section{Limits}
+
+\begin{itemize}[leftmargin=1.6em,itemsep=2pt]
+\item \textbf{Completeness is relative to the rules.} Facts that \Rules does not imply are still missed, such as integer arithmetic (nothing lies strictly between $I$ and $I+1$).
+\item \textbf{No case splits.} A fact that holds because a list is either empty or not is not found, and a disjunction is never inferred within a simple type.
+\item \textbf{No induction.} If \tinline{js} is defined exactly like \tinline{ks}, we cannot prove them equal, because the rules do not imply it: a model may still tell them apart on constants that are not lists.
+\item \textbf{The format is restricted.} A definition applies to a relation with one argument. Relations that take two terms apart together, such as \emph{prefix of}, need a more general overlap check.
+  The prototype also has no rules that conclude equations, such as functional dependencies. The implementation in \texttt{dyna-pi} does.
+\item \textbf{The rule sets are small.} The recursive types in \cref{sec:auto,sec:vary} were inferred, or written by us for these tests. We have not tried rule sets that others wrote for larger programs.
+\item \textbf{The depth limit remains.} Better widening is a separate problem, with a literature of its own \citep{vanhentenryck94,vaucheret02}.
+\end{itemize}
+
+\section{Related Work}
+
+\paragraph{Local inference.} \citet{mcallester93} and \citet{givan02} study rule sets in which every provable fact has a proof that uses only terms from the question. Such rule sets can be run bottom-up in polynomial time.
+Locality is undecidable in general, but useful subclasses can be recognized. \citet{basin01} relate a more general form of locality to saturation under ordered resolution.
+\Cref{thm:local} is a small instance of that idea. Our restricted format makes the check finite and the proof short.
+
+\paragraph{Query containment.} A simple type is a conjunctive query, and \Propagate is a chase. \Cref{prop:sub} is then the classical test for containment under dependencies, by a homomorphism into the chased query \citep{chandra77,johnson84}.
+Locality lets us chase only over the terms at hand, even though the definitions mention function symbols.
+
+\paragraph{Generalization.} \Cref{thm:merge} extends Plotkin's construction with constraints. For conjunctive queries, the most specific query that fits a set of examples is likewise given by a direct product \citep{tencate23}.
+\citet{yernaux19} study generalization of goals in constraint logic programming, under other notions of generality.
+
+\paragraph{Type inference for logic programs.} \citet{vanhentenryck94} infer recursive types as graphs with a widening operator, and \citet{vaucheret02} refine such widenings.
+Those analyses invent new recursive types, whereas we use the relations that the user has defined.
+
+{\small\setlength{\bibsep}{3pt}
+\bibliographystyle{plainnat}
+\bibliography{refs}}
+\end{document}

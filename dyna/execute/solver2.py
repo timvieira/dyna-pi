@@ -7,7 +7,7 @@ from arsenal.datastructures.heap import LocatorMaxHeap
 from arsenal import colors, Integerizer
 
 from dyna import (
-    unify, fresh, Term, canonicalize, snap, is_ground,
+    unify, fresh, Term, canonicalize, snap, is_ground, is_var,
     InstFault
 )
 
@@ -25,6 +25,7 @@ class Solver(BaseSolver):
         self.program = program
 
         self.chart = {}
+        self.relations = {}          # the chart by relation: {relation: {item: is it ground?}}
         self.change = {}
         self.agenda = AgendaType()
         self.debug = debug
@@ -98,6 +99,18 @@ class Solver(BaseSolver):
 #            self.chart_p[i] = Rule(r.head, V + v)
 
         self.chart[item] = v
+        self.relations.setdefault(self._relation(item), {}).setdefault(item, is_ground(item))
+
+    @staticmethod
+    def _relation(x):
+        "The signature of `x`, or None if `x` can match terms of any relation, as `X` and `F(1)` do."
+        return x.signature if isinstance(x, Term) and not is_var(x.fn) else None
+
+    def _candidates(self, q):
+        "The chart items that may unify with `q`, and whether they are ground."
+        relation = self._relation(q)
+        for k in list(self.relations) if relation is None else (relation, None):
+            yield from self.relations.get(k, {}).items()
 
     def _forward_chaining(self):
         for r in self.program: self.init_rule(r)
@@ -201,11 +214,11 @@ class Solver(BaseSolver):
             return
 
         else:
-            for x, v in self.chart.items():   # XXX: use indexing!!!
-                #assert iswrap(x), x
+            for x, ground in self._candidates(q):
+                v = self.chart[x]
                 if was is not None and x == was[0]:
                     v = was[1]
                     if v == self.zero: continue
-                x = fresh(x)
+                if not ground: x = fresh(x)
                 for _ in unify(x, q):
                     yield v

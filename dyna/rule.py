@@ -14,7 +14,9 @@ def fn(x): return x.fn if isinstance(x, Term) else x
 #    return Term(x.fn, x.arity) if isinstance(x, Term) else Term("$const", x)
 def term_signature(x):
     # Need to wrap constants in term to use the right comparison operation...
-    return canonicalize(x) if isinstance(x, Term) else Term("$const", x)
+    # A variable can be a factor too, as in `goal += f(X) * X`.  Which variable it is does not show here; `Rule.same` checks.
+    x = snap(x)
+    return canonicalize(x) if isinstance(x, (Term, Var)) else Term("$const", x)
 
 
 def is_const(x):
@@ -53,6 +55,10 @@ class Rule(Term):
         cannot lose a variable (see `dyna/dom.py`)."""
         return sum_over([self, *using], head, *body)
 
+    def solve_equations(self):
+        "Solve each subgoal `x = y` of the rule by unification.  Returns a list with the new rule, or none if one fails."
+        return [fresh(self.derive(self.head, *body)) for body in self.body.snap_unifications()]
+
     def is_const(self):
         "Doe this rule's body only contain constant values?"
         return sum(not is_const(y) for y in self.body) == 0
@@ -89,7 +95,7 @@ class Rule(Term):
         return any(
             (s != FAIL and s.is_non_specializing() and s(self.head) == other.head)
             for s in self.body._match_comm(
-                    other.body, 0,
+                    other.body, range(len(self.body)),
                     frozenset(range(len(other.body))),
                     s,
             )

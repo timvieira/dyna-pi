@@ -57,7 +57,7 @@ CALLS_RULE = {
         '_parse', 'update', '_update_bucket', 'guess_rule_id', 'd', 'assert_equal_query', '_separate_data', 'scc_solver',
         'user_lookup', 'lookup', 'generic_input_type_bindings', 'magic_templates', 'add', '__init__',
     },
-    'analyze/abbreviate.py': {'__init__'},      # for inputs, recovery and types.  The new rules use `sum_over`
+    'analyze/abbreviate.py': {'__init__', '__head_types', 'values'},      # for inputs, recovery and types.  The new rules use `sum_over`
     'transform/lct.py': {'add_rule', '__init__'},
     'transform/slash.py': {'add_rule', '__init__'},
 }

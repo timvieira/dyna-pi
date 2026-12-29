@@ -222,56 +222,78 @@ folds. A wrong proposal fails the check.
 `Abbreviate` splits a relation by type and drops the arguments that are free. This needs more than the
 sections above, because a head loses arguments.
 
-**Setting.** Type $i$ is a term $q_i$ with constraints. Its variables are the kept ones $K_i$ and the free
-ones $Z_i$. It gets a new relation $n_i(K_i)$. For each rule $r$, and for each choice of types for its head
-and its subgoals that is consistent, let $\theta$ be the unifier with the heads of these types. The
-**typed rule** is
+**Setting.** The type analysis gives a list of types. Type $i$ is a term $q_i$ with constraints on its variables. These
+are the kept ones $K_i$ and the free ones $Z_i$. Type $i$ gets a new relation $n_i(K_i)$. Equations in the rules are
+solved first (Theorem 2).
 
-$$(h\theta)[i] \mathrel{\oplus}= \bigotimes_j (b_j\theta)[t_j] \otimes G,$$
+Take a rule $r$ with head $h$ and subgoals $b_1, \dots, b_k$, and one type $t_j$ for each subgoal. Let $\theta$ be the
+unifier of the $b_j$ with the heads $q_{t_j}$. The code skips the choice $(t_1, \dots, t_k)$ if there is no unifier, or if
+the constraints contradict each other. Otherwise it **picks one type** $i$ for the head and writes the rule
 
-where $a[i]$ stands for the part of the item $a$ that has type $i$, and $G$ are the constraints of type $i$
-that the types of the subgoals do not imply. The typed rule sums over $W = \mathrm{vars}(r\theta)$. The new rule is
+$$\texttt{sum\_over}\Big(W \setminus \mathrm{vars}(h\theta),\;\; n_i(K_i\rho),\;\; \bigotimes_j n_{t_j}(K_{t_j}\rho_j)\Big),
+\qquad W = \mathrm{vars}(r\theta), \quad h\theta = q_i\rho, \quad b_j\theta = q_{t_j}\rho_j .$$
 
-$$\texttt{sum\_over}\Big(W \setminus \mathrm{vars}(h\theta),\;\; n_i(K_i\rho),\;\; \bigotimes_j n_{t_j}(K_{t_j}\rho_j) \otimes G\Big),
-\qquad h\theta = q_i\rho, \quad b_j\theta = q_{t_j}\rho_j .$$
+**What the code checks.** If a check fails, the step refuses.
 
-**Hypotheses.**
+- **(C1)** The type $i$ *covers* the head: $h\theta$ is an instance of $q_i$, and the constraints of the $t_j$ imply the
+  constraints of $i$ other than `$free` and `$bound` (`__head_types`).
+- **(C2)** The terms $Z_i\rho$ are distinct variables, and the new rule mentions none of them (`__check_dropped`).
+- **(C3)** No two types of an input relation have a ground item in common, and no constraint of an input type mentions
+  a free argument (`__check_separate`, and an assertion for each input).
 
-- **(H1)** The types are right: the typed program splits every value, $v(a) = \bigoplus_i v(a[i])$. That is,
-  every derivation gets exactly one choice of types.
-- **(H2)** The terms $Z_i\rho$ are distinct variables, and the new rule mentions none of them.
-- **(H3)** An input relation has the same value for every value of an argument that its type calls free, and the
-  constraints of the type do not mention that argument.
+**What it takes from the user.** The input types are true: every fact of an input has one of the types, and has the same value for every value
+of an argument that its type calls free. The rewrite rules that the user gives are true.
 
-H2 and the second half of H3 are **checked** for each rule that is written (`__check_dropped`, and an assertion for inputs). If
-one fails, the step refuses. H1 is what the type analysis is for, and it is not proved here. The first half of
-H3 is a promise by whoever wrote the input type.
+**Lemma 6.** The constraints that propagation adds follow from those it is given. If it reports a contradiction, they cannot all
+hold.
 
-**Theorem 4.** Under these hypotheses, for every type $i$ and every $\sigma : \mathrm{vars}(q_i) \to U$,
+*Proof.* Each step adds a consequence. It applies a rewrite rule, which is true by assumption. Or it replaces equals by equals. Or it evaluates a
+built-in, which is done only once the built-in is ground. Or it uses that the parts of a ground term are ground. $\square$
+
+**Lemma 7.** The types split every value: there are values $v(a[i])$ with $v(a) = \bigoplus_i v(a[i])$, where $v(a[i])$ sums over
+the derivations of $a$ that have type $i$, and
+$$v(a[i]) \;=\; \bigoplus_{\substack{(r, t_1, \dots, t_k) \\ \text{that picks } i}} \; \bigoplus_{\substack{\gamma : W \to U \\ h\theta\gamma = a}} \; \bigotimes_j v\big((b_j\theta\gamma)[t_j]\big).$$
+
+*Proof.* Give each derivation one type, by induction on its size. A fact of an input has exactly one type: at least one by assumption, and at most
+one by C3. Now take a derivation that uses rule $r$ at its root, with the derivations of $b_1\gamma, \dots, b_k\gamma$ below, whose types are $t_1, \dots, t_k$.
+Its type is the one that the code picks for $(r, t_1, \dots, t_k)$. We have to show that this choice is not skipped. For that we carry along
+that *an item with a derivation of type $i$ is an instance of $q_i$ and satisfies the constraints of $i$* other than `$free` and `$bound`.
+
+- By induction $b_j\gamma$ is an instance of $q_{t_j}$ for each $j$. So the unifier $\theta$ exists, and $\gamma$ factors through it (Lemma 4).
+- By induction all constraints of the $t_j$ hold. So by Lemma 6 there is no contradiction.
+- By C1 the head $h\gamma$ is an instance of $q_i$, and satisfies the constraints of $i$.
+
+So each derivation has exactly one type. The equation groups the derivations of type $i$ by their rule and the types below. Lemma 4 turns the sum
+over $\gamma$ on $\mathrm{vars}(r)$ into the one over $\gamma$ on $W$. $\square$
+
+It does not matter which covering type is picked, or whether the types overlap. It does not matter either whether an argument that the
+analysis calls free or bound really is. Those claims only suggest what to drop, and C2 checks whether that is right.
+
+**Theorem 4.** For every type $i$ and every $\sigma : \mathrm{vars}(q_i) \to U$,
 $$v\big((q_i\sigma)[i]\big) = v\big(n_i(K_i\sigma)\big).$$
 In particular, the value does not depend on the free arguments. The recovery rules $q_i \mathrel{\oplus}= n_i(K_i)$
-then give back every relation, by H1.
+then give back every relation, by Lemma 7.
 
-*Proof.* By induction on $n$, for the $n$-th iterates of the typed and the new program. At $n = 0$ both are 0.
+*Proof.* By induction on $n$, for the $n$-th iterates of the equations in Lemma 7 and of the new program. At $n = 0$ both are 0.
 
-For the step, take a typed rule and an item $q_i\sigma$. The typed rule contributes
-$$\bigoplus_{\substack{\gamma : W \to U \\ q_i\rho\gamma = q_i\sigma}} \; \bigotimes_j v_n\big((q_{t_j}\rho_j\gamma)[t_j]\big) \otimes G\gamma
-\;=\; \bigoplus_{\substack{\gamma : W \to U \\ q_i\rho\gamma = q_i\sigma}} \; \bigotimes_j \tilde v_n\big(n_{t_j}(K_{t_j}\rho_j\gamma)\big) \otimes G\gamma$$
+For the step, take a choice $(r, t_1, \dots, t_k)$ that picks $i$, and an item $q_i\sigma$. It contributes
+$$\bigoplus_{\substack{\gamma : W \to U \\ q_i\rho\gamma = q_i\sigma}} \; \bigotimes_j v_n\big((q_{t_j}\rho_j\gamma)[t_j]\big)
+\;=\; \bigoplus_{\substack{\gamma : W \to U \\ q_i\rho\gamma = q_i\sigma}} \; \bigotimes_j \tilde v_n\big(n_{t_j}(K_{t_j}\rho_j\gamma)\big)$$
 by the induction hypothesis. Call the last product $\pi(\gamma)$. It depends only on the variables that the new
 rule mentions.
 
 The condition $q_i\rho\gamma = q_i\sigma$ says that $K_i\rho\gamma = K_i\sigma$ and $Z_i\rho\gamma = Z_i\sigma$. By
-H2, $Z = Z_i\rho$ is a set of distinct variables, and they occur neither in $K_i\rho$ nor in $\pi$. So the
+C2, $Z = Z_i\rho$ is a set of distinct variables, and they occur neither in $K_i\rho$ nor in $\pi$. So the
 second half gives each variable in $Z$ exactly one value, and this has no effect on the rest. What remains is
 $$\bigoplus_{\substack{\gamma : W \setminus Z \to U \\ K_i\rho\gamma = K_i\sigma}} \pi(\gamma).$$
 
 We have $\mathrm{vars}(h\theta) = \mathrm{vars}(K_i\rho) \cup Z$, a disjoint union. So
 $W \setminus Z = (W \setminus \mathrm{vars}(h\theta)) \cup \mathrm{vars}(K_i\rho)$. All variables that the new
-rule mentions are in $W$, and by H2 not in $Z$. So $W \setminus Z$ is the set that `sum_over` sums over, and
+rule mentions are in $W$, and by C2 not in $Z$. So $W \setminus Z$ is the set that `sum_over` sums over, and
 by Lemma 1 the expression is the contribution of the new rule to $n_i(K_i\sigma)$.
 
-For an input, the new rule is $n_i(K_i) \mathrel{\oplus}= q_i\zeta \otimes G$, where $\zeta$ sets each free argument to
-one constant. By H3 this is the value of $q_i\sigma$ for every $\sigma$ with the same $K_i\sigma$. With a variable in
+For an input, the new rule is $n_i(K_i) \mathrel{\oplus}= q_i\zeta$ with the constraints of the type, where $\zeta$ sets each free argument to
+one constant. By assumption this is the value of $q_i\sigma$ for every $\sigma$ with the same $K_i\sigma$. With a variable in
 its place, the rule would sum over all of them.
 
 Sums and products are continuous, so the equation holds in the limit. $\square$
@@ -310,7 +332,8 @@ elsewhere, such as `float('inf')` in a rule that was built by hand, has to go th
 
 - **Signs.** The sums must exist in any order. With negative weights this is an assumption about the program, as
   everywhere in dyna-pi. $\infty - \infty$ has no value.
-- **Types.** Hypothesis H1 in Section 8 is not proved.
+- **Types.** Section 8 takes the input types and the rewrite rules from the user. It does not cover the types of `usefulness_analysis`. These
+  leave out items that the outputs do not need, on purpose. For them the claim is only about the outputs, and it relies on that analysis.
 - **Folding.** Theorem 3 does not show that the least solution is kept. That is the job of the size measure.
 - **`newton` and `solve_linear`** stop with an error if a rule still has a built-in after its subgoal is matched.
 - **Tolerances.** Constant folding drops factors below $10^{-7}$, except in a rule with `$dom`. The solvers ignore changes below their

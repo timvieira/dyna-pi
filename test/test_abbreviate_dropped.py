@@ -116,12 +116,56 @@ def test_abbreviating_twice():
         assert total(q.solver2()(DATA).user_query('goal')) == (5 + 7) * ((2 + 2) * 2 + (2 + 3) * 3)
 
 
-def test_overlapping_types_are_refused():
-    "The analysis does not see that `X != 1` keeps the two types apart."
-    p = Program('inputs: i(_,_). outputs: q(_). q(X) += i(X,Y).')
-    types = p.type_analysis(input_type='i(1,Y) += $bound(Y).  i(X,Y) += (X != 1) * $bound(X) * $bound(Y).  inputs: unused(_).')
-    assert not types.is_disjoint()
-    with pytest.raises(AssertionError): p.abbreviate(types=types)
+INPUT = 'inputs: i(_,_). outputs: q(_). q(X) += i(X,Y).'
+
+
+def abbreviate(src, input_type):
+    p = Program(src)
+    return p.abbreviate(types=p.type_analysis(input_type=input_type + '  inputs: unused(_).'))
+
+
+@pytest.mark.parametrize('input_type', [
+    'i(1,Y) += $bound(Y).  i(X,Y) += $free(X) * $bound(Y).',          # `i(X,2)` has a value at X = 1, too
+    'i(X,Y) += (X < 3) * $bound(Y).  i(X,Y) += (X > 1) * $bound(Y).',
+])
+def test_overlapping_input_types_are_refused(input_type):
+    "A fact with two types would be counted twice."
+    with pytest.raises(AssertionError, match='overlap'): abbreviate(INPUT, input_type)
+
+
+@pytest.mark.parametrize('input_type', [
+    'i(1,Y) += $bound(Y).  i(X,Y) += (X != 1) * $bound(X) * $bound(Y).',
+    'i(1,Y) += $bound(Y).  i(X,Y) += (X > 1) * $bound(X) * $bound(Y).',
+])
+def test_constraints_can_separate_input_types(input_type):
+    q = abbreviate(INPUT, input_type)
+    chart = q.solver2()('i(1,1) += 2.  i(2,1) += 3.  i(3,1) += 5.  i(1,2) += 7.')
+    assert [total(chart.user_query(x)) for x in ('q(1)', 'q(2)', 'q(3)')] == [9, 3, 5]
+
+
+def test_types_may_overlap():
+    "Each rule picks one type for the items that it derives."
+    p = program('goal += p(X,Y) * w(X).  p(X,Y) += w(Y).  p(1,Y) += w(Y) * w(1).  p(X,X) += w(X).')
+    q = p.abbreviate()
+    assert not q.types.is_disjoint()
+    both = 2 + 3
+    assert total(p.solver2()(DATA).user_query('goal')) == total(q.solver2()(DATA).user_query('goal')) == \
+        2*both + 3*both + 2*(both*2) + (2*2 + 3*3)
+
+
+def test_a_missing_type_is_refused():
+    "Without a type for `p(2)`, its derivations would be lost."
+    p = program('goal += p(X).  p(1) += w(1).  p(2) += w(2).')
+    types = p.type_analysis()
+    types.chart = types.chart.spawn([t for t in types.chart if t.head != Term('p', 2)])
+    with pytest.raises(AssertionError, match='no type covers'): p.abbreviate(types=types)
+
+
+def test_equations_do_not_hide_a_free_variable():
+    p = Program('inputs: w(_). outputs: p(_,_); q(_). p(Y,2) += w(1).  q(X) += p(Y,2) * (X = Y).')
+    q = p.abbreviate()
+    [t] = [t for t in q.types.chart if t.head.fn == 'q']
+    assert [c.fn for c in t.body] == ['$free']
 
 
 def test_an_argument_with_a_constraint_is_not_dropped():
@@ -130,3 +174,16 @@ def test_an_argument_with_a_constraint_is_not_dropped():
     q = p.abbreviate(types=p.type_analysis(input_type='i(X,Y) += $free(X) * $bound(Y) * (X != Y).  inputs: unused(_).'))
     [r] = [r for r in q if any(b.fn == 'i' for b in r.body)]
     assert r.same(Program(f'{r.head.fn}(X,Y) += i(X,Y) * (X != Y).').rules[0])
+
+
+def test_overlapping_useful_types_are_refused():
+    "`p(1,1)` has two of the types that the outputs need, and no type covers the head of the rule."
+    p = Program('inputs: w(_). outputs: p(1,_); p(_,1). p(X,Y) += w(X) * w(Y).')
+    with pytest.raises(AssertionError, match='overlap'): p.abbreviate(types=p.usefulness_analysis())
+
+
+def test_separate_useful_types():
+    p = Program('inputs: w(_). outputs: p(1,_); p(2,_). p(X,Y) += w(X) * w(Y).')
+    q = p.abbreviate(types=p.usefulness_analysis())
+    chart = q.solver2()(DATA)
+    assert [total(chart.user_query(x)) for x in ('p(1,1)', 'p(1,2)', 'p(2,1)', 'p(2,2)')] == [4, 6, 6, 9]

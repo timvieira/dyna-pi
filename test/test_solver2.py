@@ -2,8 +2,40 @@ import numpy as np
 import pytest
 from arsenal import assert_throws
 
-from dyna import Program, InstFault
+from dyna import Program, InstFault, Term, Var
 from dyna.execute.solver2 import Solver
+
+
+def test_lookup_by_relation():
+    # items without variables, items with some, and a relation that nothing defines
+    p = Program("""
+    goal(X,Y) += f(X) * g(X,Y).
+    goal(X,Y) += f(X) * h(Y).
+    f(1). f(2).
+    g(X,X) += 3.
+    g(1,5) += 2.
+    """)
+    s = Solver(p)()
+    s.assert_equal("""
+    f(1). f(2). g(X,X) += 3. g(1,5) += 2.
+    goal(1,1) += 3. goal(2,2) += 3. goal(1,5) += 2.
+    """)
+    assert {x for r in s.relations.values() for x in r} == s.chart.keys()
+    assert s.user_query('g(X,Y)').metric(Program('g(X,X) += 3. g(1,5) += 2.')) == 0
+
+    # an item that is a variable matches every query, and so does a query for F(1)
+    s = Solver(Program(''))
+    X, F = Var('X'), Var('F')
+    s[X] = 2
+    s[Term(F, 1)] = 3
+    s[Term('f', 1)] = 5
+    s[Term('g', 1)] = 7
+    s[Term('g', 1, 2)] = 11
+    def total(q): return sum(s.lookup_vals(q))
+    assert total(Term('f', 1)) == 2 + 3 + 5
+    assert total(Term('h', 1)) == 2 + 3
+    assert total(Term('g', 1, 2)) == 2 + 11
+    assert total(Term(Var('G'), 1)) == 2 + 3 + 5 + 7
 
 
 def test_limitation():

@@ -1,0 +1,61 @@
+# Changelog
+
+## 0.10 (2026-12-28)
+
+This version is mostly about correct values. We compared the solvers and transformations on many random programs, and fixed what
+differed. It covers the changes since April 2026.
+
+### You may have to change your code
+
+- **`ks` and `ws` have no built-in meaning any more.** The type analysis used to know that they are lists. Now you say so, with the new
+  `definitions` argument (#36):
+  ```python
+  p.type_analysis(..., definitions="ks([]). ks([X|Xs]) :- k(X), ks(Xs).")
+  ```
+- **Upgrade `semirings`.** Zero times infinity is now defined there, and older versions do not work (#32).
+- **`abbreviate` refuses input types that share an item**, such as `i(X,Y)` with `X` free and `i(1,Y)`. Before, it counted facts twice (#35).
+- `Rewrites` has no `ALLOW_FREE_MERGE` argument any more (#35).
+
+### Type analysis
+
+- Rules such as `ks([X|Xs]) :- k(X), ks(Xs)` are used in both directions, but only for terms that occur. So the analysis stops, and types that are cut
+  off at the depth limit keep what we know about them. In 830 test analyses, 222 types got sharper and none got less precise (#36).
+- `ConstraintPropagation.overlaps` checks whether a set of rules can miss something, and names the rules to add (#36).
+- Merging two types gives the most specific type that covers both, up to constraints without variables (#25, #36).
+- Fixed: a goal could be called impossible when it is not, if a functional dependency made two compound terms equal (#36).
+- Fixed: `covers` and `disjoint` were wrong for some types with free variables (#35).
+
+### Solvers
+
+- `solver2` and `scc_solver` count each derivation once, also when an item with variables matches several subgoals (#16).
+- Fixed wrong or missing answers in `scc_solver`: inputs that also have rules (#8), items with free variables (#19), and with `magic=True`, outputs
+  with a body (#10).
+- Fixed: `scc_solver` could return an incomplete chart when the caller's time limit ran out. Now it raises `Timeout` (#24).
+- Fixed: a variable without a value, as in `goal += w(1) * (X = Y)`, was not summed over (#28).
+- Fixed: `scc_solver(magic=True)` raised a `KeyError` on some valid programs (#23).
+- Magic templates do not demand facts, which are there from the start. Some programs finish now that did not before (#26).
+- `solver2` looks items up by relation, so programs with many relations run faster (#37, #39).
+
+### Transformations
+
+- **No variable disappears from a rule.** If a step removes the last mention of a variable, it leaves `$dom(X)`, so the sum over it is not lost (#30).
+- `abbreviate` gives each derivation one type, and refuses to drop an argument that the rule needs. This fixes several wrong values (#17, #29, #35).
+- Fixed: `abbreviate` could drop rules with free variables, such as `path(I,I)`, if its types came from a usefulness analysis for only some of the outputs (#40).
+- Folds: `folds_by` does not offer folds that change the meaning (#20), and finds folds for definitions that do not use all of their arguments (#22).
+- Fixed: `slash` and `lct` could lose derivations (#18).
+- Fixed: two crashes on builtins, in `prune_fast` after `abbreviate` and in the safety check for folds (#21).
+- Programs are equal if only the names of their variables differ, also when a variable is a factor (#33). Comparing rules with many similar subgoals is
+  much faster (#37).
+
+### Documentation
+
+- `docs/dom.md`: why each transformation keeps the values.
+- `docs/local-propagation.md`: how the type analysis reasons about constraints, with proofs and limitations. The paper is in `docs/type-analysis/`.
+
+### Earlier in 2026
+
+- `scc_solver` got magic templates (`magic=True`), and a first pass that finds the relevant items.
+- Programs that are not range-restricted are solved with `solver2`, unless you choose a solver.
+- `is/2` can evaluate relations that the program defines.
+- Programs show their inputs and outputs in color, and `show_groundings` displays groundings that you can collapse.
+- `pyproject.toml` replaces `setup.py`.
