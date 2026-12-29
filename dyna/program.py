@@ -1160,7 +1160,7 @@ input/output declarations</summary>\
                 print('change_p:', fmt(change_p))
                 print('change:', fmt(change))
                 print('next_chart:', fmt(next_chart))
-            if chart == next_chart or self._is_rounding_error(change, before, next_chart):           # fixpoint test
+            if chart == next_chart or self._is_rounding_error(change, before, chart, next_chart):           # fixpoint test
                 if verbosity > 0: print(colors.light.yellow % 'converged')
                 return next_chart
             if T is not None and t == T:      # no more iterations
@@ -1169,17 +1169,19 @@ input/output declarations</summary>\
             before = change
 
     @staticmethod
-    def _is_rounding_error(change, before, chart):
-        """Is what is left of `change` only rounding error?  `before` is the change of the step before.
+    def _is_rounding_error(change, before, old, chart):
+        """Is what is left of `change` only rounding error?  `before` is the change of the step before, and `old` the chart.
 
         Then stop, since more steps make it worse.  Take x += 0.25 and x += x*x, with the double root 0.5.  A step
         divides by 1-2x, which goes to zero there.  Near a simple root, the number of right digits doubles with each
         step.  Near a double root, the error only halves, and only half of the digits can be right at all."""
         def values(p): return {canonicalize(r.head): r.body[0] for r in p}
-        chart, before = values(chart), values(before)
+        chart, old, before = values(chart), values(old), values(before)
         def noise(x, c):
             v = chart.get(x)
+            if x in old and old[x] == v: return True       # also if both are infinite
             if not (isinstance(c, float) and isinstance(v, float)): return False
+            if abs(c) == inf: return False
             return abs(c) <= 1e-14 * abs(v) or abs(c) <= 1e-7 * abs(v) and abs(c) > abs(before.get(x, 0)) / 4
         return all(noise(x, c) for x, c in values(change).items())
 
