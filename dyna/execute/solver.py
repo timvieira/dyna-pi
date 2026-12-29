@@ -10,6 +10,7 @@ from arsenal import colors, Integerizer
 from arsenal.datastructures.heap import LocatorMaxHeap  # Warning: BucketQueue takes argmin whilst LocatorMaxHeap takes argmax.
 from collections import defaultdict
 
+from dyna.rule import to_value
 from dyna import (
     BuiltinConstraint, NotMatchesConstraint, SolverLimitation, InstFault,
     unify, fresh, is_ground, Term, snap
@@ -131,7 +132,7 @@ class Solver(BaseSolver):
 
         # special handling for constants.
         if self.program.is_const(q):
-            yield q
+            yield to_value(q, self.Weight)
             return
 
         elif not isinstance(q, Term):

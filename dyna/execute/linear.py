@@ -62,7 +62,7 @@ class LinearSolve(TransformedProgram):
         for body in Program([], semiring=p.semiring)._run_builtins(r.body):
             s = fresh(r.derive(r.head, *body))
             if not waiting(s):
-                yield canonicalize(s.head), p.Semiring.product(evaluate_dom(s, p.Semiring).body)
+                yield canonicalize(s.head), p.Semiring.product(evaluate_dom(s, p.Semiring).lift(p.Semiring).body)
             elif len(waiting(s)) < len(waiting(r)):
                 yield from self.coefficients(p, s)       # some may be ready now
             else:

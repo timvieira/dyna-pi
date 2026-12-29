@@ -7,7 +7,7 @@ from arsenal import colors
 from collections import defaultdict, namedtuple
 from functools import cached_property, wraps
 from itertools import count, combinations
-from semirings import base, Float
+from semirings import base, Count, Free
 
 from dyna.dom import evaluate_dom, is_dom, is_tidy, sum_over, tidy_dom
 from dyna.builtin import (
@@ -15,7 +15,7 @@ from dyna.builtin import (
 )
 from dyna import syntax
 from dyna.pretty import PrettyPrinter, pp, html_colors
-from dyna.rule import Rule, is_const
+from dyna.rule import Rule, is_const, to_value
 from dyna.term import (
     fresh, Var, unify, snap, Term, unifies, term_vars, covers, gen_functor,
     is_ground, canonicalize, is_var, Product, flatten_op, FreshCache,
@@ -100,7 +100,9 @@ class Program:
             except DynaParserException as e:
                 raise DynaParserException(e) from None
 
-        self.rules = list(rules)
+        # Without a semiring, the numerals have no meaning yet: they are the generators of the free semiring.
+        self.semiring = Free if semiring is None else semiring
+        self.rules = [r.lift(self.semiring) for r in rules]
         assert all(isinstance(r, Rule) for r in rules), rules
 
         self.set_input_types(inputs)
@@ -108,7 +110,6 @@ class Program:
 
         self._caches = {}
 
-        self.semiring = semiring
         self.has_builtins = has_builtins
 
         self._cache_f2r = None
@@ -349,13 +350,11 @@ input/output declarations</summary>\
 
     @property
     def Semiring(self):
-        # annoying distinction between `self.semiring` and `self.Semiring`
-        return Float if self.semiring is None else self.semiring
+        return self.semiring
 
     def lift_semiring(self, semiring):
         t = TransformedProgram(('lift', semiring), self,
-                               [r.lift(semiring) for r in self.rules])
-        t.semiring = semiring
+                               [r.lift(semiring) for r in self.rules], semiring=semiring)
         return t
 
     def booleanize(self):
@@ -363,8 +362,7 @@ input/output declarations</summary>\
         q = TransformedProgram('booleanize', self, [
             # create free(X) constraints for each non-range-restricted variable X in the rule.
             remove_constants(self, r) for r in self
-        ])
-        q.semiring = Boolean
+        ], semiring=Boolean)
         return q
 
 #    def round(self, precision):
@@ -562,9 +560,9 @@ input/output declarations</summary>\
         (`metric`, `assert_equal`).
         """
         if isinstance(other, (str, list)): other = Program(other)
-        if self.semiring is not None and other.semiring is None:
+        if self.semiring is not Free and other.semiring is Free:
             other = other.lift_semiring(self.semiring)
-        if other.semiring is not None and self.semiring is None:
+        if other.semiring is not Free and self.semiring is Free:
             self = self.lift_semiring(other.semiring)
         return self, other
 
@@ -812,8 +810,6 @@ input/output declarations</summary>\
     # Inference
 
     def __call__(self, data='', budget=None, throw=True, kill=False, solver=None, **kwargs):
-        assert not isinstance(data, Program) or self.Semiring == data.Semiring, \
-            [self.semiring, data.semiring]
         # Only pick a solver when the caller didn't.  solver1 is faster but
         # cannot enumerate unbound head variables, so it is only safe on
         # range-restricted programs; everything else needs solver2.
@@ -1060,7 +1056,7 @@ input/output declarations</summary>\
         # for nonground producers. Bucket offset by +1 so a real bucket
         # is never the semiring zero.
         support_map = {k: i + 1 for k, i in scc.items()}
-        support = Program([Rule(k, i + 1) for k, i in scc.items()])
+        support = Program([Rule(k, Count(i + 1)) for k, i in scc.items()], semiring=Count)
 
         s2 = p._solver_for(solver)(p + data, AgendaType=BucketQueue)
 
@@ -1073,7 +1069,7 @@ input/output declarations</summary>\
             it = fresh(it)  # support.lookup may bind vars; protect caller's term
             best = None
             for r in support.lookup(it):
-                v = r.body[0] if r.body else 0
+                v = r.body[0].x
                 best = v if best is None else min(best, v)
             return best
 
@@ -1368,7 +1364,7 @@ input/output declarations</summary>\
 
         # TODO: need to test this more.
         if q.fn == '$lift':
-            yield Rule(q, self.Semiring.lift(*q.args))
+            yield Rule(q, to_value(*q.args[:1], self.Semiring, *q.args[1:]))
             return
 
         #assert not self.is_const(q), q
@@ -1526,7 +1522,7 @@ input/output declarations</summary>\
             r = evaluate_dom(r, self.Semiring)
         for x in r.body:
             if self.is_const(x):
-                C *= deref(x)     # Note: `deref` here in case a subgoal was a bare variable
+                C *= to_value(x, self.Semiring, r.head)     # a bare variable can be bound to a number
             else:
                 xs.append(x)
         # Drop the rule if C is zero, or almost.  But infinitely often, a small number is not small.
@@ -2284,14 +2280,14 @@ input/output declarations</summary>\
 
 
 class TransformedProgram(Program):
-    def __init__(self, name, parent, program):
+    def __init__(self, name, parent, program, semiring=None):
         self.name = name
         self.parent = parent
         super().__init__(
             program,
             inputs = parent.inputs,
             outputs = parent.outputs,
-            semiring = parent.semiring,
+            semiring = parent.semiring if semiring is None else semiring,
             has_builtins = parent.has_builtins,
         )
         self.root = parent.root
@@ -2445,7 +2441,7 @@ class ConstantFolded(TransformedProgram):
         `[C, *xs]` (constant in body[0]).
         """
         if r.body and parent.is_const(r.body[0]):
-            return deref(r.body[0]), list(r.body[1:])
+            return to_value(r.body[0], parent.Semiring, r.head), list(r.body[1:])
         return parent.Semiring.one, list(r.body)
 
 

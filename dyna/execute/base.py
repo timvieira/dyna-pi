@@ -1,7 +1,7 @@
 from dyna import Program, Rule, term, fresh, Product
 from dyna.builtin import Builtins
 from arsenal.robust import timelimit, Timeout
-from semirings import Float
+from semirings import Free
 
 
 tupleone = Product()
@@ -20,7 +20,7 @@ class BaseSolver:
         self.builtins = Builtins(self)
 
         self.program = program
-        self.Weight = self.program.Semiring if self.program.Semiring is not None else Float
+        self.Weight = self.program.semiring
         self.zero = self.Weight.zero
         self.one = self.Weight.one
         self.prefix_firings = 0
@@ -144,7 +144,7 @@ class BaseSolver:
         # TODO: Add checks that the data match the input annotations; similarly,
         # add checks that the user queries match the output annotations.
         if not isinstance(data, Program): data = Program(data)   # parse here, lift below.
-        if data.semiring is None and self.program.semiring is not None:
+        if data.semiring is Free:
             data = data.lift_semiring(self.program.semiring)
         assert self.program.Semiring == data.Semiring, [self.program.Semiring, data.Semiring]
         d = self.__class__(data)._forward_chaining()

@@ -45,8 +45,7 @@ def to_type_program(p):
         # Equations come first, since they can hide that a variable is free.
         remove_constants(p, add_free_constraints(s))
         for r in p for s in r.solve_equations()
-    ])
-    q.semiring = Boolean
+    ], semiring=Boolean)
     return q
 
 def truncate_term(x, D, cut=None, constants=()):

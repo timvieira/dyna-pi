@@ -6,6 +6,7 @@ Dyna inference which supports nonground updates, but no other delayed constraint
 from arsenal.datastructures.heap import LocatorMaxHeap
 from arsenal import colors, Integerizer
 
+from dyna.rule import to_value
 from dyna import (
     unify, fresh, Term, canonicalize, snap, is_ground, is_var,
     InstFault
@@ -169,7 +170,7 @@ class Solver(BaseSolver):
 
         # special handling for constants.
         if self.program.is_const(q):
-            yield q
+            yield to_value(q, self.Weight)
             return
 
         elif not isinstance(q, Term):

@@ -72,7 +72,7 @@ class Definitions:
 
     def __init__(self, rules):
         if isinstance(rules, str): rules = Program(rules)
-        self.rules = [fresh(Rule(r.head, *(b for b in r.body if isinstance(b, Term) or b != 1))) for r in rules.snap_unifications()]
+        self.rules = [fresh(Rule(r.head, *(b for b in r.body if isinstance(b, Term) or b not in (rules.semiring.one, rules.semiring.lift(1))))) for r in rules.snap_unifications()]
         self.cases = defaultdict(list)
         for r in self.rules:
             self.cases[r.head.signature].append(r)

@@ -5,6 +5,7 @@ from functools import cached_property, lru_cache
 from itertools import permutations
 from dyna.util import FrozenBag, OrderedSet
 from dyna.dom import is_dom, sum_over
+from semirings import Free, base
 
 def fn(x): return x.fn if isinstance(x, Term) else x
 
@@ -21,6 +22,15 @@ def term_signature(x):
 
 def is_const(x):
     return not isinstance(snap(x), (Var, Term))
+
+
+def to_value(x, semiring, label=None):
+    """The value of the constant `x` in `semiring`.  Values of `semiring` stay as they are.
+
+    A numeral has no meaning of its own.  `semiring.lift` gives it one, and that fixes the homomorphism from `Free`."""
+    x = snap(x)
+    if isinstance(x, Free): return x if semiring is Free else x.map(semiring, lambda g: semiring.lift(g, label))
+    return x if isinstance(x, base.Semiring) else semiring.lift(x, label)
 
 
 class Rule(Term):
@@ -43,10 +53,10 @@ class Rule(Term):
         return RuleAnalyzer_(self)
 
     def lift(self, semiring):
-        "Lift constant values into `semiring`"
-        if semiring is None: return self
-        return Rule(self.head, *[semiring.lift(x, self.head) if is_const(x) else x
-                                 for x in self.body])
+        "Apply the homomorphism to `semiring` that sends each numeral `x` to `semiring.lift(x, head)`."
+        body = [to_value(x, semiring, self.head) if is_const(x) else x for x in self.body]
+        if all(x is y for x, y in zip(body, self.body)): return self
+        return Rule(self.head, *body)
 
     def derive(self, head, *body, using=()):
         """A rule made out of this one and the rules in `using`.  It sums over all of their variables.
