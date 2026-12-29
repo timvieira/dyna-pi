@@ -1,10 +1,9 @@
-import numpy as np
+import warnings
+
 from arsenal import colors
 
-from dyna import Program, Rule, fresh, term_vars, Term, unify, Subst
+from dyna import Program, Rule, fresh, term_vars, unify, Subst
 from dyna.analyze import TypeAnalyzer
-
-from dyna.pretty import PrettyPrinter
 
 from functools import lru_cache
 cache = lru_cache(maxsize=None)   # for python 3.8, otherwise use functools.cache
@@ -39,6 +38,7 @@ class Param:
     def __radd__(self, y):
         return self + Param(y)
     def __mul__(self, y):
+        if self.x == 0 or y.x == 0: return Param(sympy.Integer(0))    # even if the other is infinite
         return Param(self.x * y.x)
     def min(self, y):
         return Param(sympy.Min(self.x, y.x))
@@ -50,85 +50,30 @@ class Param:
 
 def type_bound(S, stype, V):
     assert isinstance(S, TypeAnalyzer) and isinstance(stype, Rule)
-    assert issubset(V, term_vars(stype))
+    assert set(V) <= term_vars(stype)
     q = Program([fresh(stype)])
     ts = []
     T = S.intersect(q)
     for t in T:
         for _ in unify(t.head, stype.head):
-            ts.append(stype_bound(S, t, frozenset(V), t.body))
+            ts.append(warn_undeclared(S, stype_bound(S, t, V), t.body))
     return sum(ts)
 
 
 # Every simple type has an item as its head and constraints as its body
-def stype_bound(S, s, V0, remaining0):
-    return SizeBounds(S, s)._stype_bound(V = frozenset(V0),
-                                         remaining = frozenset(remaining0))
+def stype_bound(S, s, V, context=()):
+    "At most how many items have the simple type `s`, if the variables `V` have values and the constraints `context` hold?"
+    return Param(S.sizes.bound(s.head, [*s.body, *context], V))
 
 
-class SizeBounds:
-    def __init__(self, S: 'type analysis', s: 'simple type'):
-        assert isinstance(s, Rule), type(s)   # s simple type
-        self.S = S
-        self.s = s
-
-    def lookup_bounds(self, c, V):
-        assert isinstance(c, Term) and isinstance(V, (set, frozenset))
-
-        fully_bound = issubset(term_vars(c), V)
-
-        if fully_bound:             # cost=1 if all vars are bound
-            yield Param(1)
-            return
-
-        # TODO: consult a table of these facts including any user declarations
-        # |` type | vars `| <= polynomial
-
-        # enumerating lessthan is too expensive! (it's essentially an invalid
-        # mode, so we don't bother enumerating plans that use it.)
-        if self.S.program.is_builtin(c): return
-
-        yield Param(Symbol(c.fn))
-
-    @cache
-    def _stype_bound(self, V, remaining):
-        "Optimize the covering of delayed constraints `cs`."
-        s = self.s
-
-        if DEBUG: indent = '    '*(len(s.body) - len(remaining))
-
-        # Base case: no more constraints to consider: bound = 1.
-        if len(remaining) == 0:
-            #assert term_vars(s.head).issubset(V), f'subgoal must come to ground: {s}, {V}'
-            if issubset(frozenset(term_vars(s.head)), V):
-                return Param(1)
-            else:
-                # variables which do not come to ground are assumed to range over an
-                # infinite domain (i.e., the Herbrand universe).
-                #print(f'subgoal must come to ground: {s}, {V}')
-                return Param(np.inf)
-
-        best = Param(np.inf)
-        for c in remaining:
-
-            for cost in self.lookup_bounds(c, V):
-
-                if DEBUG:
-                    pp = PrettyPrinter()
-                    print(indent, pp(c), pp(term_vars(c)), pp(V), '==>', cost)
-
-                best ^= cost * self._stype_bound(
-                    V = frozenset(V) | frozenset(term_vars(c)),   # we assume that all variables are brought to ground by the mode
-                    remaining = remaining - {c},             # no use in running this constraint again
-                )
-
-        if DEBUG: print(indent, 'cost-to-go', best)
-        return best
-
-
-def issubset(a, b):
-    a = set(a); b = set(b)
-    return a.issubset(b)
+def warn_undeclared(S, bound, constraints):
+    "Say which declarations may be missing if `bound` is infinite."
+    if bound.x == sympy.oo:
+        missing = S.sizes.undeclared(constraints)
+        if missing:
+            names = ', '.join(f'{fn}/{arity}' for fn, arity in sorted(missing))
+            warnings.warn(f'infinite bound; no size is declared for {names}', stacklevel=3)
+    return bound
 
 
 class Runtime:
@@ -142,7 +87,8 @@ class Runtime:
             return sum([self(s) for s in r])
         else:
             assert isinstance(r, Rule), r
-            return self._suffixtime(frozenset(r.body), frozenset([]), frozenset())
+            bound = self._suffixtime(frozenset(r.body), frozenset([]), frozenset())
+            return warn_undeclared(self.S, bound, {c for b in r.body for _, t in self.lookup(b, Subst()) for c in t.body})
 
     @cache
     def _suffixtime(self, suffix, C, V):
@@ -152,7 +98,7 @@ class Runtime:
         Let $\mathcal{C}$ be the union of the constraints for subgoals in prefix.}
         """
 
-        best = Param(np.inf)
+        best = Param(sympy.oo)
         S = self.S
 
         if DEBUG:
@@ -191,11 +137,12 @@ class Runtime:
                 if s1 is None: continue
 
                 C2 = frozenset(s1.body)   # latest constraint closure
+                V1 = frozenset(term_vars(subst1(tuple(V))))      # n.b., substitutions ignore sets
 
                 # upper bound on cardinality of moded query of the current simple type
                 # The upper bound $\Sp$ is itself a min as we have seen before.
 
-                q = stype_bound(S, passenger_stype, V0 = V, remaining0 = passenger_stype.body)
+                q = stype_bound(S, passenger_stype, V1, context = [*subst1(tuple(C)), *C2])
 
 #                ppp = PrettyPrinter(color=False).print
 #                ppp('run subgoal', passenger, '::', passenger_stype)
@@ -210,9 +157,9 @@ class Runtime:
                           m('given'), set(term_vars(passenger_stype) & V) or {})
 
                 t += q * self._suffixtime(
-                    subst1((suffix - {passenger})),
-                    subst1(C2),
-                    subst1(frozenset(V | set(term_vars(passenger)))),   # [2022-01-17 Mon] assumes fully bound return, can generalize to other modes later.
+                    frozenset(subst1(tuple(suffix - {passenger}))),
+                    C2,
+                    V1 | frozenset(term_vars(subst1(passenger))),   # [2022-01-17 Mon] assumes fully bound return, can generalize to other modes later.
                 )
 
             best ^= t
