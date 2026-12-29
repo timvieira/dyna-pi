@@ -24,14 +24,14 @@ from itertools import combinations
 
 from arsenal import colors
 from dyna.pretty import PrettyPrinter
-from dyna.term import Term, fresh, Var, Subst, snap, term_vars, unifies
+from dyna.term import Term, fresh, Var, Subst, snap, term_vars, unifies, is_ground
 from dyna.program import Program
 from dyna.rule import Rule
-from dyna.builtin import Builtins
+from dyna.builtin import Builtins, cmps
 
 
 FAIL = Term('$fail')
-COMPARISONS = {('<', 2), ('>', 2), ('<=', 2), ('>=', 2)}    # XXX: fix this hardcoding
+COMPARISONS = {(op, 2) for op in cmps}
 
 
 def scons(subst):
@@ -274,7 +274,10 @@ class ConstraintPropagation:
 
     def _holds(self, x):
         if x in self.chart: return True
-        return is_builtin_constraint(x) and self._answer(x) == {}
+        try:
+            return is_builtin_constraint(x) and self._answer(x) == {}
+        except Contradiction:
+            return False       # `x` is false, but nobody said that it is true
 
     #___________________________________________________________________________
     # Equations
@@ -323,6 +326,7 @@ class ConstraintPropagation:
     def _answer(self, x):
         """The bindings that make the builtin `x` true.  None if it is not ready.  Raises `Contradiction` if it is false.
         We only run builtins that have at most one answer."""
+        if x.fn != 'is' and not is_ground(x): return None      # `c(X) != c(1)` has no answer yet
         q = fresh(x) if x.fn == 'is' else Term('is', True, fresh(x))
         if not self.builtins.is_ready(q): return None
         found = None

@@ -24,20 +24,6 @@ from dyna.propagate import ConstraintPropagation, Definitions, is_compound, scon
 INTERNAL = {('$bound', 1), ('$free', 1), ('=', 2)}
 
 
-def equal_vars(X, bindings):
-    "The variables that the equations in `bindings` make equal to `X`, directly or through others; includes `X`."
-    reached = {X}
-    agenda = [X]
-    while agenda:
-        Y = agenda.pop()
-        for [_, A, B] in bindings:
-            for Z, W in [(A, B), (B, A)]:
-                if Z == Y and is_var(W) and W not in reached:
-                    reached.add(W)
-                    agenda.append(W)
-    return reached
-
-
 def clash(x, y):
     "Do `x` and `y` differ in a way that no substitution can repair?"
     x = snap(x); y = snap(y)
@@ -58,15 +44,6 @@ class Rewrites:
         self._cache = {}
         self.cp = ConstraintPropagation(
             rules,
-            definitions = self.definitions,
-            # the rule below is redundant, but it is in contrast to the "no free merge" case
-            # $bound(X) :- $free(X), $bound(X).
-            propagation_hooks = [self._propagation_hook_bound]
-        )
-
-        # Sometimes free and bound don
-        self.cp_no_free_merge = ConstraintPropagation(
-            rules + Program("$fail :- $free(X), $bound(X)."),
             definitions = self.definitions,
             propagation_hooks = [self._propagation_hook_bound]
         )
@@ -91,15 +68,14 @@ class Rewrites:
     def __repr__(self):
         return f'{self.__class__.__name__} {Program(self.cp.rules)}'
 
-    def __call__(self, R, drop_checked=False, USE_INSTS=True, ALLOW_FREE_MERGE=True, drop_built=True, terms=(), keep=()):
+    def __call__(self, R, drop_checked=False, USE_INSTS=True, drop_built=True, terms=(), keep=()):
         """Propagate the constraints of the simple type `R`.  Returns None if `R` is empty.
 
         `drop_built` leaves out constraints that others in the result add up to, such as `ks([X|Xs])` next to `k(X)` and
         `ks(Xs)`.  `terms` and `keep` are for `ConstraintPropagation`."""
         assert isinstance(R, Rule), R
         R = deref(R)
-        cp = self.cp_no_free_merge if not ALLOW_FREE_MERGE else self.cp
-
+        cp = self.cp
         chart = cp(R.body, terms=[*R.head.args, *terms], keep=keep)
         if chart is None: return
         subst = cp.subst
@@ -109,11 +85,6 @@ class Rewrites:
         if drop_checked: drop |= cp.checked
         if drop_built: drop |= cp.built
 
-        # The issue we have with intersection (i.e., the reason why we have
-        # ALLOW_FREE_MERGE=False) is that we actually do truly have intersection (subsumption
-        # actually) when we have a free variable.  It really is the case that f(X:free) is a
-        # superset of f(X:int) and everything else!  So the behavior is correct.  The problem
-        # is that we are being sneaky with the not merging these free things.
         if USE_INSTS:
 
             bound_vars = {x.args[0] for x in chart if x.fn == '$bound'}
@@ -124,44 +95,43 @@ class Rewrites:
             for X in bound_vars & got_bound:
                 drop.add(Term('$bound', X))
 
-            if ALLOW_FREE_MERGE:
-                # drop $free(X) if X is bound directly by unification or by any
-                # non-$free constraint (equiv to dropping a checked constraint)
-                for X in free_vars & got_bound:
+            # A free variable that something else constrains is not free any more.
+            for X in free_vars:
+                if X in got_bound or any(y.fn != '$free' and X in term_vars(y) for y in chart):
                     drop.add(Term('$free', X))
-
-                # (equiv to dropping a checked constraint)
-                for X in free_vars:
-                    #if not all((y.fn == '$free' or X not in term_vars(y)) for y in chart):   # <=== equivalent condition
-                    if any((y.fn != '$free' and X in term_vars(y)) for y in chart):
-                        drop.add(Term('$free', X))
-
-            if not ALLOW_FREE_MERGE:
-
-                # Fail when $free(X) has X is bound directly by unification or
-                # by any non-$free constraint. Each free variables must be
-                # distinct, otherwise they are not *free* they are *equality
-                # constrained*.
-
-                if free_vars & got_bound: return
-
-                # We have a problem if there is more than 1 variable equal to `X`.
-                if any(len(equal_vars(X, cp.bindings)) > 2 for X in free_vars):
-                    return
-
-                if not all((y.fn == '$free' or X not in term_vars(y)) for y in chart for X in free_vars):
-                    return
 
         return Rule(subst(R.head), *(chart - drop))
 
-    def intersect(self, r, s, ALLOW_FREE_MERGE=False):
-        "Compute the intersection of simple types `r` and `s`."
-        s = fresh(s)
+    def intersect(self, r, s):
+        "The type of the items that have both simple types, `r` and `s`; None if there are none."
         assert isinstance(r, Rule) and isinstance(s, Rule), [r, s]
+        return self._both(r, fresh(s))
+
+    def _both(self, r, s, **kwargs):
         subst = Subst().mgu(r.head, s.head)
-        if subst is Subst.FAIL: return None
-        return self(Rule(r.head, *r.body, *s.body, *scons(subst)),
-                    ALLOW_FREE_MERGE=ALLOW_FREE_MERGE)
+        if subst is Subst.FAIL: return
+
+        # Keep the variables of both in the head, to see what became of them.
+        t = self(Rule(Term('$both', r.head, *(Term('$vars', *term_vars(x.head)) for x in (r, s))),
+                      *s.body, *r.body, *scons(subst)), **kwargs)
+        if t is None: return
+        [head, *values] = t.head.args
+
+        if not all(self._stays_free(x, vs.args, t.body) for x, vs in zip((r, s), values)): return
+        return Rule(head, *t.body)
+
+    @staticmethod
+    def _stays_free(r, values, body):
+        """Is each `$free` variable of `r` still free if the variables of its head have these `values`, and `body` is true?
+
+        `$free(X)` says that X can be anything: it is a variable, and nothing else mentions it."""
+        value = dict(zip(term_vars(r.head), values))
+        for c in r.body:
+            if c.fn != '$free' or c.args[0] not in value: continue
+            X = c.args[0]
+            others = [v for Y, v in value.items() if Y is not X] + [y for y in body if y.fn != '$free']
+            if not is_var(value[X]) or value[X] in term_vars(others): return False
+        return True
 
     def covers(self, r, s):
         """Return true if `r ⊇ s`: some substitution turns the head of `r` into the head of `s`, and the body of `r` then
@@ -182,9 +152,10 @@ class Rewrites:
             return True
 
         # Add the constraints of `r`.  They may not say anything new about the variables of `S`.
-        T = self(Rule(S.head, *S.body, *r.body, *scons(theta)), ALLOW_FREE_MERGE=False,
+        T = self(Rule(S.head, *S.body, *r.body, *scons(theta)),
                  drop_checked=True, drop_built=False, keep=term_vars(S))
         if T is None or T.head != S.head: return False
+        if not self._stays_free(r, theta(tuple(term_vars(r.head))), T.body): return False
 
         new = set(T.body) - facts
         if not any(is_compound(t) for x in new for t in x.args): return not new

@@ -42,8 +42,9 @@ def remove_constants(p, r):
 def to_type_program(p):
     q = TransformedProgram('booleanize', p, [
         # create $free(X) constraints for each non-range-restricted variable X in the rule.
-        remove_constants(p, add_free_constraints(r))
-        for r in p
+        # Equations come first, since they can hide that a variable is free.
+        remove_constants(p, add_free_constraints(s))
+        for r in p for s in r.solve_equations()
     ])
     q.semiring = Boolean
     return q
@@ -87,6 +88,9 @@ class TypeAnalyzer:
 
     the constraint `ks(Xs)` says that `Xs` is a list of elements of type `k`, and nothing else.  See `dyna/propagate.py`.
     """
+
+    # Does the chart leave out items that the outputs do not need?  (Set by `Program.usefulness_analysis`.)
+    only_useful = False
 
     # XXX: insts are an experimental feature
     def __init__(self, program, input_type, rewrites, max_depth=5, use_insts=True, verbosity=0, basic=True, definitions=''):

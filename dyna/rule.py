@@ -55,6 +55,10 @@ class Rule(Term):
         cannot lose a variable (see `dyna/dom.py`)."""
         return sum_over([self, *using], head, *body)
 
+    def solve_equations(self):
+        "Solve each subgoal `x = y` of the rule by unification.  Returns a list with the new rule, or none if one fails."
+        return [fresh(self.derive(self.head, *body)) for body in self.body.snap_unifications()]
+
     def is_const(self):
         "Doe this rule's body only contain constant values?"
         return sum(not is_const(y) for y in self.body) == 0

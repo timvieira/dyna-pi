@@ -131,6 +131,16 @@ def test_builtins():
     check('h(X) :- small([X]), X = 5.', None, definitions=small)
 
 
+def test_a_false_guard_is_not_a_contradiction():
+    "`small(f(5))` is false, but nobody said that it is true."
+    small = 'small(f(X)) :- X < 3.'
+    check('h(f(5)).', 'h(f(5)).', definitions=small)
+    check('h(f(1)).', 'h(f(1)) :- small(f(1)), (1 < 3).', definitions=small)
+    check('h :- small(f(5)).', None, definitions=small)
+    check('h(f(5)) :- a(5).', 'h(f(5)) :- a(5).', definitions='odd(f(X)) :- a(X), X != 5.')
+    assert Rewrites('', definitions=small)(rule('h(f(5)).')) is not None
+
+
 def test_what_the_result_says():
     cp = ConstraintPropagation('', definitions=KS)
     r = rule('h([X]) :- k(X), Y = X, (1 < 2).')
@@ -256,6 +266,16 @@ def test_covers():
     same(R, 'h(X,Xs) :- ks([X|Xs]).', 'h(X,Xs) :- k(X), ks(Xs).')
     # the second one is empty
     assert R.covers(rule('h(X) :- k(X).'), rule('h(X) :- ks(0).'))
+
+
+def test_free_variables():
+    "`$free(X)` says that nothing else mentions X."
+    R = Rewrites()
+    free = rule('h(X,Y) :- $free(Y).')
+    assert not R.covers(free, rule('h(s(X),X) :- $free(X).'))
+    assert not R.covers(free, rule('h(X,X) :- $free(X).'))
+    assert not R.covers(free, rule('h(X,Y) :- a(Y).'))
+    assert R.covers(free, rule('h(s(X),Y) :- $free(Y).'))
 
 
 def test_merge():
@@ -428,6 +448,48 @@ def random_term(rng, vs, depth):
 
 def random_body(rng, vs, depth=1):
     return [Term(p, *(random_term(rng, vs, depth) for _ in range(n))) for p, n in rng.choices(RELATIONS, k=rng.randint(1, 3))]
+
+
+@pytest.mark.parametrize('seed', range(4))
+def test_random_builtins(seed):
+    "Every solution of the constraints is a solution of the result.  We try all small values for the variables."
+    rng = random.Random(seed)
+    vs = [Var('X'), Var('Y')]
+    ops = {'<': lambda x, y: x < y, '<=': lambda x, y: x <= y, '!=': lambda x, y: x != y}
+    numbers = range(4)
+
+    def comparison(xs): return Term(rng.choice([*ops]), *rng.sample([*xs, *rng.sample(numbers, 2)], 2))
+
+    contradictions = solutions = 0
+    for _ in range(150):
+        U, V = Var('U'), Var('V')
+        definitions = [Rule(Term(p, Term('f', U, V)), *rng.sample([Term('a', U), Term('a', V), Term('b', U)], rng.randint(0, 1)),
+                            *(comparison([U, V]) for _ in range(rng.randint(0, 2)))) for p in 'pq']
+        definitions += [Rule(Term('p', n)) for n in numbers if rng.random() < .3]
+        truth = {(p, n) for p in 'ab' for n in numbers if rng.random() < .7}
+
+        def true(x):
+            "What a ground constraint means."
+            if x.fn in ops: return ops[x.fn](*x.args)
+            if x.fn in 'ab': return (x.fn, x.args[0]) in truth
+            for d in definitions:
+                s = Subst().cover(d.head, x)
+                if s is not Subst.FAIL: return all(map(true, s(d.body)))
+            return False
+
+        def value(): return rng.choice([*vs, *numbers])
+        body = [Term(rng.choice('pq'), Term('f', value(), value())) if rng.random() < .4 else Term(rng.choice('ab'), value())
+                for _ in range(rng.randint(0, 3))] + [comparison(vs) for _ in range(rng.randint(0, 1))]
+        cp = ConstraintPropagation('', definitions=Program(definitions))
+        chart = cp(body, terms=[Term('f', value(), value()) for _ in range(rng.randint(0, 2))])
+        contradictions += chart is None
+        for xs in product(numbers, repeat=2):
+            s = Subst(dict(zip(vs, xs)))
+            if not all(map(true, s(tuple(body)))): continue
+            solutions += 1
+            assert chart is not None, [definitions, body, s]
+            assert all(map(true, s(tuple(chart)))), [definitions, body, chart, s]
+    assert contradictions > 5 and solutions > 100
 
 
 def larger(terms, limit=14):

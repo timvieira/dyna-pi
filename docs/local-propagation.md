@@ -236,7 +236,7 @@ All of this is sound.
   So can a case with `X < Y+1` in its body. We do not reject them.
 - **Constraints on local variables.** `covers` treats local variables of the larger type as constants, so it can say no when the answer is yes. The type analysis has no such types.
 - **`$free` is not covered by the proofs.** `$free(X)` says that nothing else mentions $X$. That is a statement about the whole simple type, and not a constraint on a term, so sections 2 to 4 do
-  not apply to it. `covers` and `intersect` treat it as they did before, and that is wrong in some cases: they say that `f(X,Y)` with $Y$ free covers `f(s(X),X)` with $X$ free.
+  not apply to it. `covers` and `intersect` check it separately (`Rewrites._stays_free`).
 - **The depth limit is still a heuristic.** `dop` (parse trees, depth 5) and `binomial` (arithmetic) took more than our time limit, before and after this change.
 - **Comparing a number with a symbol**, as in `0 < s`, raises a `TypeError`, as before.
 
@@ -248,13 +248,15 @@ The proofs are by hand, and nobody has checked them by machine. So we also teste
   that `overlaps` accepts, nothing was missed. All 1,816 reported losses that we could test were real.
 - **Random simple types**, against the same reference: `covers`, `intersect`, truncation, `anti_unifier`, and `disjoin`. 10,000 rounds, with about 22,300 random upper bounds for merged types. Whenever something was lost, a variable-free constraint was the reason.
 - **Real programs, against the previous implementation.** 830 runs: benchmarks with generated, inferred, and hand-written types, at several depths. Both finish 820, and the same 10 time out. The new types are sharper in 222, and
-  never less precise. The total time went from 34.0 to 18.4 seconds.
+  never less precise. The total time went from 34.0 to 20.8 seconds.
+- **Builtins in definitions.** On random problems, every solution over small numbers is a solution of the result (`test_random_builtins`).
 - **Derived items.** We ran 294 of these analyses on random facts of the right types. All 277,798 derived items were in the inferred types.
 - **Broken on purpose.** We made 28 changes that break the code, one at a time. The tests in this repository notice all of them.
 
 `test/test_local_propagation.py` has a small version of the random tests.
 
 Writing the proof of Theorem 3 also found a mistake: `overlaps` used to accept definitions with builtins in the body, and there something can be lost. The random tests had no such definitions.
+For the same reason they missed a second mistake, which an automated review found: if the body of a case had a false builtin, step 3 failed, instead of not building anything. Now it is fixed, and `test_random_builtins` finds it.
 
 **A bug that this fixed.** Before, two compound terms could not be equal unless they were identical. With the rule `Y=Y1 :- e(X,Y), e(X,Y1)`, the constraints `e(X,f(A)), e(X,f(B))` were a contradiction, although $A=B$ solves them. So
 the type analysis could say that a goal is impossible when it is not (`test_functional_dependency_on_compound_terms`).
