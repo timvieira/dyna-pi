@@ -3,9 +3,9 @@ Constraint propagation
 """
 from arsenal import colors
 from dyna.pretty import PrettyPrinter
-from dyna.term import Term, fresh, Var, replace_in_expr, Subst, FAIL
+from dyna.term import Term, fresh, Var, replace_in_expr, Subst, FAIL, is_ground
 from dyna.program import Program
-from dyna.builtin import Builtins
+from dyna.builtin import Builtins, cmps
 
 
 FAIL = Term('$fail')
@@ -133,8 +133,9 @@ class ConstraintPropagation:
                 # too many results: must skip; semi-det only
                 yield Ellipsis
 
-        elif q.fn in {'<','>','<=','>='}:    # XXX: fix this hardcoding
-            yield from self.check(Term('is', True, q))
+        elif q.fn in cmps and q.arity == 2:
+            # `c(X) != c(1)` has no answer yet.
+            yield from self.check(Term('is', True, q)) if is_ground(q) else [Ellipsis]
 
         elif q.fn == 'is':
             # indirect to avoid in-place variable - we use subst in this module.
