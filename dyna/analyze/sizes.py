@@ -25,7 +25,8 @@ from dyna.exceptions import DynaParserException
 from dyna.pretty import PrettyPrinter
 from dyna.rule import Rule
 from dyna.syntax import DynaTransformer, Parser, grammar, add_ops, ops
-from dyna.term import Subst, Term, Var, fresh, is_var, term_vars
+from dyna.term import Subst, Term, Var, canonicalize, fresh, is_var, term_vars, unify
+from dyna.util import tarjan
 
 
 class SizeError(DynaParserException):
@@ -248,11 +249,13 @@ class Sizes:
             return steps | {(frozenset(), frozenset(term_vars(b)), Symbol(b.fn)) for b in body if not is_builtin(b)}
         return steps | {(need, gives, d.bound) for d in self.decls for need, gives in d.steps(body)}
 
-    def bound(self, head, body, V=()):
+    def bound(self, head, body, V=(), items=(), count=None):
         """At most how many instances of `head` satisfy the constraints `body`, for each choice of values for `V`?
 
         Find the cheapest way to give all variables of the head a value.  Each step uses one declaration.  This covers
-        all orders of the constraints.  Infinite if some variable cannot get a value."""
+        all orders of the constraints.  Infinite if some variable cannot get a value.
+
+        The body can also have `items`.  At most `count(x, V)` instances of the item `x` exist for given values of `V`."""
         goal = frozenset(term_vars(head))
         steps = self._steps(body)
 
@@ -263,6 +266,11 @@ class Sizes:
             for need, gives, cost in steps:
                 if need <= V and not gives <= V:
                     options.append(cost and cost * rest(V | gives))     # zero, even if the rest is infinite
+            for x in items:
+                xs = frozenset(term_vars(x))
+                if not xs <= V:
+                    cost = count(x, xs & V)
+                    options.append(cost and cost * rest(V | xs))
             return sympy.Min(*options)
 
         return rest(frozenset(V))
@@ -273,3 +281,47 @@ class Sizes:
         body = [b for b in body if isinstance(b, Term) and b.fn != '$free' and not is_builtin(b) and term_vars(b)]
         return {b.signature for b in body
                 if not any(Subst().cover(fresh(c), b) is not Subst.FAIL for d in self.decls for c in d.constraints)}
+
+
+class ItemCounts:
+    """At most how many items can the rules of a program derive?
+
+    The simple types of the items cannot mention the local variables of a rule.  For `b(Z) += a(X) * (Z is X + 1)` they
+    say nothing about Z, although there is only one Z for each X.  So here we look at the whole bodies.
+
+    Each item is the head of some instance of a rule, whose subgoals are items as well.  So they have simple types, and the
+    constraints of these hold.  Besides, there are only so many items to choose from for each subgoal.  We count those
+    first, so the subgoals may not depend on the head.  The types of the others can be used all the same."""
+
+    def __init__(self, S):
+        self.S = S
+        self._memo = {}
+        # relation -> number of its strongly connected component
+        deps = defaultdict(list)
+        for r in S.program:
+            deps[r.head.signature] += [b.signature for b in r.body if isinstance(b, Term)]
+        self._component = {x: i for i, xs in enumerate(tarjan(lambda x: deps.get(x, ()), list(deps))) for x in xs}
+        self._relations = frozenset(deps)
+
+    def __call__(self, x, V):
+        "For given values of the variables `V`, at most how many instances of `x` are there?"
+        if x.signature not in self._relations: return sympy.oo      # not an item, or an input without a type
+        marks = Term('$given', *(v for v in term_vars(x) if v in V))
+        key = canonicalize(Term('$count', x, marks))
+        if key not in self._memo:
+            self._memo[key] = sympy.Add(*self._from_rules(x, marks))
+        return self._memo[key]
+
+    def _from_rules(self, x, marks):
+        S = self.S
+        x, marks = fresh(Term('$count', x, marks)).args
+        for r in S.program:
+            r = fresh(r)
+            for _ in unify(r.head, x):
+                subgoals = [b for b in r.body if isinstance(b, Term) and b.signature in self._relations
+                            and self._component[b.signature] != self._component[r.head.signature]]
+                for constraints in S.chart.join(*r.body):
+                    t = S.rewrites(Rule(Term('$count', x, marks, *subgoals), *constraints), drop_built=False)
+                    if t is None: continue
+                    head, given, *items = t.head.args
+                    yield S.sizes.bound(head, t.body, term_vars(given), items, self)
