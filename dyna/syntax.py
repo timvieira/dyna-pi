@@ -191,8 +191,6 @@ def factors(x):
     if not isinstance(x, Term): return [x]
     c = constant(x)
     if c is not None: return [c]
-    if x.fn == '^*':
-        raise DynaParserException(f'only a constant can have a star, and not `{x}`.  Use recursion: `s.  s += x * s.`')
     if x.fn == '#' and len(x.args) == 2:
         n, y = count(x.args[0]), x.args[1]
         if n is None: raise DynaParserException(f'the left side of `#` has to be a count, in `{x}`')

@@ -5,7 +5,9 @@ from itertools import count
 from semirings import Free
 from semirings.polynomial import Generator, Star
 
-from dyna import Program, Rule, Term, TransformedProgram, snap
+from dyna import Rule, Term, TransformedProgram, snap
+from dyna.star import PREFIX
+from dyna.term import gen_functor
 
 
 class ShareConstants(TransformedProgram):
@@ -16,7 +18,7 @@ class ShareConstants(TransformedProgram):
     This is "define", for constants.  A solution can use the same part many times, inside others that also occur many
     times.  Written out, it can then be exponentially longer than this.
 
-    A star that has a named part in it is no constant any more.  It becomes a recursive rule: `s.  s += c1 * s.`"""
+    A star that has a named part in it is no constant any more.  It becomes recursive rules, which print as `(c1)^*`."""
 
     def __init__(self, p):
         assert p.semiring is Free, 'only the free semiring keeps the parts of a value'
@@ -56,9 +58,11 @@ class ShareConstants(TransformedProgram):
                 done = [xs + ys for xs in done for ys in new]
             rules.extend(r.derive(r.head, *xs) for xs in done)
         for x, s in name.items():
-            if isinstance(x, Star):
-                rules.append(Rule(s))
-                rules.extend(Rule(s, *ys, s) for ys in bodies(x.x))
+            if isinstance(x, Star) and has_names(x.x):
+                t = Term(gen_functor(PREFIX))            # so it prints as `s += (...)^*`, see `dyna/star.py`
+                rules += [Rule(s, t), Rule(t), *(Rule(t, *ys, t) for ys in bodies(x.x))]
+            elif isinstance(x, Star):
+                rules.append(Rule(s, Free({(x,): 1})))
             else:
                 rules.extend(Rule(s, *ys) for ys in bodies(x.x))
         super().__init__('share-constants', p, rules)

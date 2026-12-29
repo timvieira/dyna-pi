@@ -16,6 +16,7 @@ from dyna.builtin import (
 from dyna import syntax
 from dyna.pretty import PrettyPrinter, pp, html_colors
 from dyna.rule import Rule, is_const, to_value
+from dyna.star import expand_stars, fold_stars
 from dyna.term import (
     fresh, Var, unify, snap, Term, unifies, term_vars, covers, gen_functor,
     is_ground, canonicalize, is_var, Product, flatten_op, FreshCache,
@@ -65,7 +66,7 @@ def _parse(rules, inputs=None, outputs=None):
     if inputs_ or outputs_:
         if inputs is None: inputs = Program(inputs_)
         if outputs is None: outputs = Program(outputs_)
-    return [rules_, inputs, outputs]
+    return [expand_stars(rules_), inputs, outputs]
 
 
 def to_collection(f):
@@ -194,7 +195,7 @@ class Program:
     # TODO: I think our best bet is to use pickle for general serialization, rather than this DIY string representation,
     # but the DIY string representation is fine for common cases, I suppose.
     def plaintext(self):
-        lines = [f'{pp(r, color=False)}.' for r in self]
+        lines = [f'{pp(r, color=False)}.' for r in fold_stars(self)]
         if self.inputs:
             lines.append('input: ' + '; '.join(pp(x, color=False) for x in self.inputs) + '.')
         if self.outputs:

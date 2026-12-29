@@ -62,7 +62,7 @@ class Escape:
         return self.x
 
 
-from semirings import Free
+from semirings import Float, Free
 import arsenal
 
 
@@ -228,6 +228,9 @@ class PrettyPrinter:
                 return self.pp_role_term(x, role)
             return self.pp_term(x)
 
+        elif isinstance(x, float) and x == Float.inf:
+            return '∞'         # `inf` would be read as an item
+
         else:
             return repr(x)
 
@@ -316,6 +319,7 @@ class PrettyPrinter:
             ',': ', ',
             ';': '; ',
             ':': ':',
+            '#': '#',
             '>': ' > ',
             '>=': ' >= ',
             '<=': ' <= ',

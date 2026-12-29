@@ -37,7 +37,7 @@ def test_one_is_not_the_numeral_1():
     assert Program('x += 1.').lift_semiring(MinPlus).solve().rules[0].body[0].cost == 1
 
 
-@pytest.mark.parametrize('src', ['x += f(X)^*.', 'x += -2#f(1).', 'x += N#f(N).', 'x += 0.5#2.'])
+@pytest.mark.parametrize('src', ['x += -2#f(1).', 'x += N#f(N).', 'x += 0.5#2.'])
 def test_errors(src):
     with pytest.raises(DynaParserException): Program(src)
 
@@ -68,3 +68,32 @@ def test_share_constants(S):
     q = Program(p.share_constants().plaintext())
     assert len(q.plaintext()) < 5000                    # written out, it has more than 200,000 characters
     q.lift_semiring(S).newton().user_query('x').assert_equal(p.lift_semiring(S).user_query('x'))
+
+
+def test_star_of_an_item_is_recursion():
+    p = Program('goal += (2*f(1) + 3)^* * g.')
+    [s] = {r.head.fn for r in p} - {'goal'}
+    assert p == Program(f'goal += {s} * g.  {s}.  {s} += 2 * f(1) * {s}.  {s} += 3 * {s}.')
+    assert p.plaintext() == 'goal += (2 * f(1) + 3)^* * g.'
+
+
+def test_two_programs_with_a_star_do_not_mix():
+    p = Program('x += a^*.') + Program('y += a^*.  a += 0.5.')
+    chart = p.lift_semiring(NonNeg).newton()
+    for x in 'xy': chart.user_query(x).assert_equal(Program(f'{x} += 2.', semiring=NonNeg))
+
+
+@pytest.mark.parametrize('src', [
+    '$star1.  $star1 += a * $star1.  $star1 += b.  x += $star1.',                              # one more rule
+    '$star1.  $star1 += a * $star1.  x += $star1.  y += $star1.',                              # used twice
+    '$star1.  $star1 += $star2 * $star1.  $star2.  $star2 += $star1 * $star2.',                # below itself
+    '$star1.  $star1 += $star1 * $star1.  x += $star1.',
+    '$star1.  $star1 += a * $star1.  x += $star1.  output: $star1.',
+])
+def test_what_is_printed_as_a_star_is_one(src):
+    p = Program(src)
+    assert '^*' not in p.plaintext() and len(Program(p.plaintext())) == len(p)
+
+
+def test_only_without_variables():
+    with pytest.raises(DynaParserException, match='variable'): Program('x += f(X)^*.')
