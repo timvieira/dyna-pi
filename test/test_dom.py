@@ -199,14 +199,9 @@ def test_every_solver(src, want):
         assert total(chart.user_query('goal')) == want, name
 
 
-def test_the_solver_for_range_restricted_programs():
+def test_the_solver_for_ground_items():
     p = program('goal += w(1) * (X = Y).  goal += w(X) * w(Y) * $dom(Z).')
     assert total(p.solver()(DATA).user_query('goal')) == INF
-
-
-def test_range_restriction():
-    assert not Program('f(X) += w(1) * $dom(X).').is_range_restricted()              # `$dom` gives X no value
-    assert Program('goal += w(1) * $dom(X).').is_range_restricted()
 
 
 @pytest.mark.parametrize('semiring, one', [(Boolean, Boolean.one), (MaxTimes, MaxTimes.one)])

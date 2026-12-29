@@ -373,7 +373,7 @@ class Term:
 
     def __eq__(self, other):
         other = snap(other)
-        return isinstance(other, Term) and self.fargs == other.fargs
+        return self is other or isinstance(other, Term) and self.fargs == other.fargs
 
     def __lt__(self, other):
         return lt(self, other)
@@ -383,50 +383,74 @@ class Term:
 # Unification
 
 def unify(x, y):
-    "Attempt to unify `x` with `y`."
-    if x == y:
-        yield
-    elif isinstance(x, Var):
+    """Attempt to unify `x` with `y`: yields once if they unify, with their variables bound.
 
-        if x.is_bound():
-            yield from unify(x.value, y)
-
-        elif isinstance(y, Var) and y.is_bound():
-            yield from unify(x, y.value)
-
-        elif not x.occurs_check(y):
-            was = x.value
-            x.value = y
-            try:
-                yield
-
-            # No matter what (e.g., an exception) we revert the value back.
-            # This means that if this iterator gets garbage collected (because
-            # there are no references to it) the finally block will run and the
-            # unifications will get undone.  This makes it very hard to have
-            # unmanaged/stateful unifications.  We used to be able to unify
-            # without the looping pattern and have sideffects, but that is not
-            # longer the case.
-            finally:
-                x.value = was
-
-    elif isinstance(y, Var):
-        yield from unify(y, x)    # pylint: disable=W1114
-
-    elif isinstance(x, (Term, list, tuple)) and isinstance(y, (Term, list, tuple)) and len(x) == len(y):
-        yield from unifyN(x, y)
+    No matter what (e.g., an exception) we revert the bindings afterwards.  If this iterator gets
+    garbage collected (because there are no references to it) the finally block will run, too."""
+    trail = []
+    try:
+        if bind(x, y, trail): yield
+    finally:
+        undo(trail)
 
 
 def unifyN(xs, ys):
     "Attempt to unify two sequences, `xs` and `ys`, assumed to have equal length."
     assert len(xs) == len(ys)
-    if len(xs) == 0:
-        yield
-    else:
-        x,*xs = xs
-        y,*ys = ys
-        for _ in unify(x, y):
-            yield from unifyN(xs, ys)
+    yield from unify(tuple(xs), tuple(ys))
+
+
+def undo(trail):
+    "Take back the bindings of the variables in `trail`."
+    while trail:
+        trail[-1].value = null_ptr
+        trail.pop()
+
+
+def bind(x, y, trail):
+    """Bind variables such that `x` and `y` are equal.  Returns false if that is impossible.
+
+    The variables that got a value are added to `trail`, also if it fails.  It is the caller's job
+    to call `undo(trail)`.  Use `unify` unless speed matters."""
+    x = snap(x)
+    y = snap(y)
+    if x is y: return True
+
+    if isinstance(x, Var) or isinstance(y, Var):
+        if not isinstance(x, Var): x, y = y, x
+        if x.occurs_check(y): return False
+        trail.append(x)       # first, in case that a timeout interrupts us here
+        x.value = y
+        return True
+
+    if isinstance(x, Term): x = x.fargs
+    if isinstance(y, Term): y = y.fargs
+    if isinstance(x, (list, tuple)) or isinstance(y, (list, tuple)):
+        if not (isinstance(x, (list, tuple)) and isinstance(y, (list, tuple))) or len(x) != len(y): return False
+        for a, b in zip(x, y):
+            if a is not b and not bind(a, b, trail): return False
+        return True
+
+    return x == y
+
+
+def match_ground(x, y, trail):
+    "The same as `bind(x, y, trail)`, but faster.  `y` may not have any variables, not even bound ones."
+    while isinstance(x, Var):
+        if x.value is null_ptr:
+            trail.append(x)
+            x.value = y
+            return True
+        x = x.value
+
+    if isinstance(x, Term) and isinstance(y, Term):
+        xs, ys = x.fargs, y.fargs
+        if len(xs) != len(ys): return False
+        for a, b in zip(xs, ys):
+            if a is not b and not match_ground(a, b, trail): return False
+        return True
+
+    return bind(x, y, trail)
 
 
 #______________________________________________________________________________
@@ -693,11 +717,12 @@ def lt(x, y):
 def is_ground(x):
     "True if `x` contains no unbound variables."
     if isinstance(x, Var):
-        return x.is_bound() and is_ground(x.value)
-    elif isinstance(x, (Term, list, tuple)):
-        return all(map(is_ground, x))
-    else:
-        return True
+        return x.value is not null_ptr and is_ground(x.value)
+    if isinstance(x, Term): x = x.fargs
+    if isinstance(x, (list, tuple)):
+        for y in x:
+            if not is_ground(y): return False
+    return True
 
 
 def snap(x):
@@ -706,7 +731,9 @@ def snap(x):
     Returns the underlying value or terminal (unbound) variable.  Shallow: it
     does not descend into a `Term`'s arguments (use `deref` for that).
     """
-    return snap(x.value) if isinstance(x, Var) and x.is_bound() else x
+    while isinstance(x, Var) and x.value is not null_ptr:
+        x = x.value
+    return x
 
 
 #______________________________________________________________________________
@@ -734,13 +761,13 @@ def _canonicalize(x, vs):
         # `__init__`s (e.g. `Derivation(D, p, I)`, where `fargs` is
         # `(head, *body)` rather than the constructor's own positional
         # arguments) can override `fresh` and stay canonicalizable.
-        return x.fresh(lambda y: _canonicalize(y, vs))
+        return x.fresh(lambda y: _canonicalize(y, vs) if isinstance(y, (Var, Term, tuple)) else y)
+
+    elif isinstance(x, tuple):
+        return tuple([_canonicalize(a, vs) for a in x])
 
 #    elif isinstance(x, list):
 #        return [_canonicalize(a, vs) for a in x]
-
-#    elif isinstance(x, tuple):
-#        return tuple([_canonicalize(a, vs) for a in x])
 
 #    elif isinstance(x, (set, frozenset)):
 #        return frozenset([_canonicalize(k, vs) for k in sorted(x)])

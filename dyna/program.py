@@ -811,9 +811,6 @@ input/output declarations</summary>\
     def __call__(self, data='', budget=None, throw=True, kill=False, solver=None, **kwargs):
         assert not isinstance(data, Program) or self.Semiring == data.Semiring, \
             [self.semiring, data.semiring]
-        # Only pick a solver when the caller didn't.  solver1 is faster but
-        # cannot enumerate unbound head variables, so it is only safe on
-        # range-restricted programs; everything else needs solver2.
         s = self._solver_for(solver)(self, **kwargs)
         s(data, budget=budget, throw=throw, kill=kill)
         return s
@@ -846,39 +843,19 @@ input/output declarations</summary>\
         return kleene_linsolve(self)
 
     def solver(self, **kwargs):
-        "Forward chaining for range-restricted, finite-support programs."
+        "The same as `solver2`, but it refuses items with variables."
         from dyna.execute.solver import Solver
         return Solver(self, **kwargs)
 
     def solver2(self, **kwargs):
-        "Forward chaining for non-range-restricted programs (no other delayed constraints)."
+        "Forward chaining.  Items may have variables, but there are no other delayed constraints."
         from dyna.execute.solver2 import Solver
         return Solver(self, **kwargs)
 
-    def is_range_restricted(self):
-        "True iff every variable in each rule's head also appears in its body."
-        return all(not (term_vars(r.head) - term_vars(r.body)) for r in self.rules)
-
     def _solver_for(self, solver=None):
-        """Pick the solver *constructor* appropriate for this program.
-
-        `solver=1` forces forward chaining (`Program.solver`); `solver=2`
-        forces the non-range-restricted solver (`Program.solver2`); `None`
-        auto-selects: solver1 is faster but cannot enumerate unbound head
-        variables, so it is only safe on range-restricted programs.
-
-        Returns the (unbound) constructor rather than an instance so the
-        caller can choose *which* program to instantiate it on -- this can
-        differ from `self`, the program used to make the decision (see the
-        two passes of `scc_solver`).
-        """
-        if solver is None:
-            return Program.solver if self.is_range_restricted() else Program.solver2
-        if solver == 1:
-            return Program.solver
-        if solver == 2:
-            return Program.solver2
-        return solver
+        """The constructor for the option `solver`: 1 refuses items with variables (`SolverLimitation`), and
+        2 is the default.  You can also pass a constructor."""
+        return {None: Program.solver2, 1: Program.solver, 2: Program.solver2}.get(solver, solver)
 
     # TODO: add the precision option like agenda.
     def fc(self, *, max_iter=None, chart=None, verbose=False, proj=lambda p: p):
@@ -1018,16 +995,6 @@ input/output declarations</summary>\
 
         bound_program = p.magic_templates() if magic else p
 
-        # Choose a solver PER PASS, from the program that pass actually runs:
-        # pass 1 runs `bound_program` (the magic/boolean program), pass 2 runs
-        # `p` (the original, weighted program). These can differ in range-
-        # restrictedness -- `magic_templates` adds demand guards that bind head
-        # vars, so the magic program is range-restricted even when `p` is not.
-        # solver1 cannot enumerate unbound head variables, so it is safe only on
-        # a range-restricted program; choosing once from `bound_program` would
-        # wrongly pick solver1 for a non-range-restricted `p` in pass 2 (which
-        # then raises on the unbound head vars). An explicit `solver=` overrides
-        # both passes (see `_solver_for`).
         s1 = bound_program._solver_for(solver)((bound_program + data).booleanize())
         s1(budget=budget, throw=False)
 
