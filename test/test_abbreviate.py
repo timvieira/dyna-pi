@@ -518,7 +518,7 @@ def test_default_abbreviation_uses_possible_types_not_useful_types():
     """)
 
 
-def todo_startpath3():
+def test_startpath3():
 
     path = Program("""
 
@@ -545,8 +545,7 @@ def todo_startpath3():
     """)
     print('useful types', colors.mark(True))
 
-    s = path.abbreviate(types=t, debug=3)
-    print(s)
+    s = path.abbreviate(types=t)
 
     s.assert_equal("""
     path(I,J) += path_1(I,J).
@@ -554,6 +553,10 @@ def todo_startpath3():
     path_1(I,I) += n(I) * start(I).
     path_1(I,K) += path_1(I,J) * edge_0(J,K).
     """)
+
+    have = (s + Program('edge(a,b). edge(b,c). n(a). n(b). n(c). start(a).')).sol()
+    for x in ['path(a,a)', 'path(a,b)', 'path(a,c)']:
+        have.assert_equal_query(x, 1)
 
 
 def _todo_benchmarks():
