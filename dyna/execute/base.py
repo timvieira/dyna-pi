@@ -81,10 +81,12 @@ class BaseSolver:
                 self._forward_chaining(*kwargs)
         except KeyboardInterrupt as e:  # pragma: no cover
             self.interrupted = True
+            self.chart.reindex()
             if kill: raise e
             print('^C')
         except Timeout as e:
             self.interrupted = True
+            self.chart.reindex()
             # Without a budget, `timelimit` sets no alarm, so this one belongs to our
             # caller.  Going on would hand them a chart with answers missing.
             if throw or budget is None: raise e

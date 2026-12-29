@@ -20,21 +20,28 @@ class Chart(dict):
 
     def __init__(self):
         super().__init__()
+        self.reindex()
+
+    def reindex(self):
+        "Start over with the indexes.  A timeout can interrupt us in the middle of an update, so call this afterwards."
         self.ground = {}     # {relation: [item]}
         self.open = {}       # {relation: [item]}, the items that have variables
         self.index = {}      # {relation: {positions: {arguments at these positions: [item]}}}
+        for item in self: self._add(item)
 
     def __setitem__(self, item, v):
         new = item not in self
-        super().__setitem__(item, v)       # first, in case that a timeout interrupts us here
-        if new:
-            k = relation(item)
-            if is_ground(item):
-                self.ground.setdefault(k, []).append(item)
-                for m, ix in self.index.get(k, {}).items():
-                    ix.setdefault(tuple([item.args[i] for i in m]), []).append(item)
-            else:
-                self.open.setdefault(k, []).append(item)
+        super().__setitem__(item, v)
+        if new: self._add(item)
+
+    def _add(self, item):
+        k = relation(item)
+        if is_ground(item):
+            self.ground.setdefault(k, []).append(item)
+            for m, ix in self.index.get(k, {}).items():
+                ix.setdefault(tuple([item.args[i] for i in m]), []).append(item)
+        else:
+            self.open.setdefault(k, []).append(item)
 
     def lookup(self, q, was=None):
         """Match the subgoal `q` against the chart.  Yields the value of each item that matches, while the variables are bound.

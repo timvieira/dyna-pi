@@ -2,8 +2,10 @@
 What makes the solvers fast: matching, the indexes of the chart, and the order of the agenda.
 """
 import random
+import signal
 
 import pytest
+from arsenal.robust import Timeout
 
 from dyna import Program, SolverLimitation, Subst, Term, Var, canonicalize, fresh, term_vars, unify
 from dyna.execute.chart import Chart
@@ -94,6 +96,33 @@ def test_tuples_in_items():
         assert not X.is_bound()
     X, Y = Var('X'), Var('Y')
     assert canonicalize(Term('p', (X, Y), X)) == canonicalize(Term('p', (Y, X), Y)) != canonicalize(Term('p', (X, Y), Y))
+
+
+@pytest.mark.skipif(not hasattr(signal, 'setitimer'), reason='needs timers')
+def test_interruptions():
+    "After a timeout, we can still query what is there, and our program is as before."
+    p = Program('p(X,Y) += e(X,Y). p(X,Z) += p(X,Y) * e(Y,Z). q(X,Y) += g(X) * p(Y,Y). g(X).'
+                + ' '.join(f'e({i},{j}) += .1.' for i in range(8) for j in range(8)))
+    before = [canonicalize(r) for r in p]
+    interrupted = 0
+    for i in range(60):
+        s = p.solver2()
+        def stop(*_): raise Timeout()
+        old = signal.signal(signal.SIGALRM, stop)
+        try:
+            signal.setitimer(signal.ITIMER_REAL, .0005 * (i + 1))
+            s()
+        except Timeout:
+            interrupted += 1
+        finally:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            signal.signal(signal.SIGALRM, old)
+        assert [canonicalize(r) for r in p] == before
+        if s.interrupted:
+            for q in [Term('p', Var(), Var()), Term('p', 1, Var()), Term('e', Var(), 2), Term('q', Var(), 3)]:
+                want = {canonicalize(x): v for x, v in s.chart.items() for _ in unify(fresh(x), q)}
+                assert len(list(s.chart.lookup(q))) == len(want)
+    assert interrupted > 10
 
 
 def test_items_wait_in_line():

@@ -1,5 +1,8 @@
 # Range-Restriction Normalization
 
+> **Update (2026-12).** This is history. The normalizer (#6) was not merged, since `abbreviate` followed by `prune` now does its job (#29, #35, #40).
+> `Program.is_range_restricted`, which this document mentions, is gone (#43): the default solver handles items with variables.
+
 > **Status (2026-06).** The implemented, canonical transform is the **sound
 > phantom-based** normalizer in `dyna/analyze/range_restriction.py` (see §8 for
 > what actually runs). The abbreviate/`$free`-based design in Sections 2–7 was
