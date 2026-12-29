@@ -114,6 +114,7 @@ class TypeAnalyzer:
 
         self._check_names()
         self._sizes = sizes
+        self._item_counts = None
 
         # configuration options
         self.use_insts = use_insts
@@ -187,6 +188,13 @@ class TypeAnalyzer:
         from dyna.analyze.sizes import Sizes
         if not isinstance(self._sizes, Sizes): self._sizes = Sizes(self._sizes)
         return self._sizes
+
+    def count_items(self, x, V):
+        "At most how many instances of the item `x` do the rules derive, for given values of the variables `V`?"
+        from dyna.analyze.sizes import ItemCounts
+        if self.only_useful: return float('inf')      # the chart lacks some subgoals of the rules
+        if self._item_counts is None: self._item_counts = ItemCounts(self)
+        return self._item_counts(x, V)
 
     @property
     def DEBUG(self):

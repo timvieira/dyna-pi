@@ -7,10 +7,10 @@ from itertools import product
 import pytest
 import sympy
 
-from dyna import Program, Rule, Subst, Term, Var, fresh, snap, term_vars, is_var
+from dyna import Boolean, Program, Rule, Subst, Term, Var, fresh, snap, term_vars, is_var
 from dyna.analyze.runtime import Runtime, Symbol
 from dyna.analyze.sizes import Sizes, SizeDecl, SizeError, builtin_decls
-from dyna.builtin import Builtins
+from dyna.builtin import Builtins, is_builtin
 from dyna.exceptions import DynaParserException, InstFault
 
 
@@ -297,15 +297,80 @@ def test_builtins_in_programs():
         items = [x for x in (Program(r) + data).solve() if x.head.fn == 'b']
         assert items
         assert len(items) <= S.size().x.subs({n: 6}) - 6 < sympy.oo, r
-        assert S.runtime(list(p)).x < sympy.oo, r
+        assert len(items) <= S.runtime(list(p)).x.subs({n: 6}) < sympy.oo, r
 
 
-def test_builtin_with_a_local_variable():
-    "The type of `b` cannot mention X, so nothing bounds Z in the space bound.  The time bound is not affected."
-    p = Program('b(Y,Z) += a(X) * a(Y) * (Z is X+Y). inputs: a(_).')
+@pytest.mark.parametrize('rules, size, times', [
+    ('b(Z) += a(X) * (Z is X+1).', n, [2*n + 1]),
+    ('b(Y,Z) += a(X) * a(Y) * (Z is X+Y).', n**2, [2*n**2 + n + 1]),
+    ('b(Z) += a(X) * (Z is X+1). c(W) += b(Z) * (W is Z+1).', 2*n, [2*n + 1, 2*n + 1]),
+    # recursion that only filters, or that takes its values from below
+    ('b(Z) += a(X) * (Z is X+1). e(Z) += b(Z). e(Z) += e(Z) * a(Z).', 3*n, None),
+    ('b(Z) += a(X) * (Z is X+1). e(Z) += a(Z). e(Z) += e(X) * b(Z).', 3*n, None),
+    # this one counts forever
+    ('b(X) += a(X). b(Z) += b(X) * (Z is X+1).', sympy.oo, None),
+    ('b(X) += c(X). c(Z) += b(X) * (Z is X+1). c(X) += a(X).', sympy.oo, None),
+    # items with a free variable
+    ('b(I,I) += 1.', sympy.oo, None),
+    ('b(X,I) += a(X). c(I) += b(X,I).', sympy.oo, None),
+])
+def test_local_variables(rules, size, times):
+    "The types cannot mention the local variables of a rule, but the space bound looks at its body."
+    p = Program(rules + ' inputs: a(_).')
     S = p.type_analysis('a(X) :- n(X). inputs: n(_).')
+    assert sympy.expand(S.size().x) == size + n
+    if times is not None:
+        assert [sympy.expand(S.runtime([r]).x) for r in p] == times
+
+
+def test_unknown_relations_are_infinite():
+    "Only items have rules to count."
+    [r] = p = Program('b(X) += a(X) * (Y is X+1). inputs: a(_).')
+    S = p.type_analysis('a(X) :- n(X). inputs: n(_).')
+    assert S.count_items(r.body[1], ()) == sympy.oo
+    assert S.count_items(Term('q', 1, Var('X')), ()) == sympy.oo
+
+
+def test_useful_items():
+    "This analysis has no types for the items that are not useful, so there is nothing to count."
+    p = Program('goal += b(Z). b(Z) += a(X) * (Z is X+1). inputs: a(_). outputs: goal.')
+    S = p.usefulness_analysis(input_type='a(X) :- n(X). inputs: n(_).')
     assert S.size().x == sympy.oo
-    assert S.runtime(list(p)).x < sympy.oo
+
+
+def test_random_programs_with_local_variables():
+    """Programs with arithmetic and recursion:  the solver finds no more items than the space bound says, and no rule
+    fires more often than its time bound says."""
+    finite = 0
+    X, Y, Z = map(Var, 'XYZ')
+    values = [Term('+', X, 1), Term('+', Y, 1), Term('+', X, Y), Term('-', 2, X), Term('*', X, Y), Term('*', X, 0),
+              Term('abs', X), Term('min', X, Y)]
+    for seed in range(150):
+        rng = random.Random(seed)
+        rules = []
+        for i in range(3):
+            for _ in range(rng.choice([1, 2])):
+                body = [Term('a', X), Term('a', Y)]
+                # subgoals from below, or the same relation again
+                body += [Term(rng.choice(['a', *(f'b{k}' for k in range(i))]), rng.choice([X, Y])) for _ in range(2)]
+                body.append(Term('is', Z, rng.choice(values)) if rng.random() < .7 else Term('=', Z, X))
+                if rng.random() < .2: body.append(Term(f'b{i}', rng.choice([X, Z])))
+                rules.append(Rule(Term(f'b{i}', Z), *body))
+        p = Program(rules, inputs=Program('a(_).'))
+        data = rng.sample(range(-3, 4), rng.randrange(1, 5))
+        S = p.type_analysis('a(X) :- n(X). inputs: n(_).')
+        size = S.size().x.subs({n: len(data)})
+        if size == sympy.oo: continue         # may really have infinitely many items
+        finite += 1
+        facts = defaultdict(set)
+        for x in (Program(rules, semiring=Boolean) + Program([Rule(Term('a', x)) for x in data], semiring=Boolean)).solve():
+            facts[x.head.signature].add(tuple(x.head.args))
+        assert sum(map(len, facts.values())) <= size, [seed, p]
+        for r in p:
+            [builtin] = [b for b in r.body if is_builtin(b)]
+            fired = [e for e in solutions([b for b in r.body if b is not builtin], facts) if answers(Subst(e)(builtin), [])]
+            assert len(fired) <= S.runtime([r]).x.subs({n: len(data)}), [seed, r]
+    assert finite > 75
 
 #_______________________________________________________________________________
 # Type analysis

@@ -63,7 +63,9 @@ def type_bound(S, stype, V):
 # Every simple type has an item as its head and constraints as its body
 def stype_bound(S, s, V, context=()):
     "At most how many items have the simple type `s`, if the variables `V` have values and the constraints `context` hold?"
-    return Param(S.sizes.bound(s.head, [*s.body, *context], V))
+    bound = S.sizes.bound(s.head, [*s.body, *context], V)
+    if bound == sympy.oo: bound = S.count_items(s.head, V)
+    return Param(bound)
 
 
 def warn_undeclared(S, bound, constraints):

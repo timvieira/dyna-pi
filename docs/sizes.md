@@ -61,7 +61,6 @@ The declarations have a grammar of their own (`dyna/analyze/sizes.py`), with the
 - **Numbers are real numbers, not integers.** So `X < Y, Y < Z` gives no bound for `Y`, and `0 is 0 * Y` has uncountably many solutions. We write $\infty$ for every infinite number.
 - **No entry:** `X < Y` and the other comparisons only filter. `X is Y + Z` with only `X` known can split a string in many places.
 - **Exact arithmetic.** The table assumes finite numbers and no rounding. `inf is inf + Y` holds for every number `Y`.
-- **Local variables.** In `b(Z) += a(X) * (Z is X + 1)`, the type of `b` cannot mention `X`, so the space bound is infinite. The time bound is not.
 
 ## How the bound works
 
@@ -73,6 +72,18 @@ $$f(V)=1\ \text{ if }\ \mathrm{vars}(h)\subseteq V,\qquad f(V)=\min_{(G,U,b):\,G
 *Proof.* By induction on the number of variables that are not in $V$. If the variables of $h$ are in $V$, there is at most one instance. Otherwise take the step with the least cost. Two different values for $U$, with the values of $V$ fixed, come from different solutions of the declaration that agree on its marked variables, because every variable of $U$ occurs in its constraints after $\theta$. So there are at most $b$ choices for $U$. For each of them, at most $f(V\cup U)$ instances remain, by induction. $\square$
 
 It has to be an instance, and not just something that unifies. Otherwise `|rewrite("ROOT",Y)| <= 1` would bound all of `rewrite(X,Y)` by 1.
+
+## Local variables
+
+The type of an item cannot mention the local variables of its rules. For `b(Z) += a(X) * (Z is X + 1)` it says nothing about `Z`. If the bound from the types is infinite, we count the instances of an item $x$ from the rules, for given values of $V$:
+$$\#(x,V)=\sum_{r}\sum_{C} f_{r,C}(V),$$
+over the rules $r$ whose head unifies with $x$, and over the ways to choose a simple type for each subgoal. $C$ are the constraints of these types together with the builtins of $r$. $f_{r,C}$ is the bound from above for the head of $r$, with one more kind of step: if a subgoal $y$ does not depend on the head of $r$, we can go from $V$ to $V\cup\mathrm{vars}(y)$ at cost $\#(y,V\cap\mathrm{vars}(y))$.
+
+**Proposition.** If the simple types cover all items, then for each choice of values for $V$, there are at most $\#(x,V)$ instances of $x$.
+
+*Proof.* By induction on the strongly connected components of the relations, from below. Each item is the head of an instance of some rule $r$ whose subgoals are items. They have simple types, so the constraints $C$ of one of the choices hold. It is enough that $f_{r,C}$ bounds the heads for that choice. The proof is the one above. The new steps are sound by induction, because $y$ is in a lower component. $\square$
+
+Recursive rules may use the types of all subgoals, but not their number. So `e(Z) += e(X) * b(Z)` is fine, and `b(Z) += b(X) * (Z is X + 1)` stays infinite, as it should.
 
 ## Source
 
