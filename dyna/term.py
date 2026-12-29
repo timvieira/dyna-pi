@@ -761,13 +761,13 @@ def _canonicalize(x, vs):
         # `__init__`s (e.g. `Derivation(D, p, I)`, where `fargs` is
         # `(head, *body)` rather than the constructor's own positional
         # arguments) can override `fresh` and stay canonicalizable.
-        return x.fresh(lambda y: _canonicalize(y, vs) if isinstance(y, (Var, Term)) else y)
+        return x.fresh(lambda y: _canonicalize(y, vs) if isinstance(y, (Var, Term, tuple)) else y)
+
+    elif isinstance(x, tuple):
+        return tuple([_canonicalize(a, vs) for a in x])
 
 #    elif isinstance(x, list):
 #        return [_canonicalize(a, vs) for a in x]
-
-#    elif isinstance(x, tuple):
-#        return tuple([_canonicalize(a, vs) for a in x])
 
 #    elif isinstance(x, (set, frozenset)):
 #        return frozenset([_canonicalize(k, vs) for k in sorted(x)])

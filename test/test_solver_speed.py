@@ -82,6 +82,20 @@ def test_chart_lookup(ground):
         assert found
 
 
+def test_tuples_in_items():
+    "What we store is a snapshot, also inside of tuples."
+    for solver in [1, 2]:
+        s = Program('')._solver_for(solver)(Program(''))
+        X = Var('X')
+        for _ in unify(X, 1): s.update(Term('p', (X, (X, 2))), 1.)
+        s._forward_chaining()
+        assert list(s.chart) == [Term('p', (1, (1, 2)))]
+        assert list(s.lookup_vals(Term('p', (X, Var('Y'))))) == [1.]
+        assert not X.is_bound()
+    X, Y = Var('X'), Var('Y')
+    assert canonicalize(Term('p', (X, Y), X)) == canonicalize(Term('p', (Y, X), Y)) != canonicalize(Term('p', (X, Y), Y))
+
+
 def test_items_wait_in_line():
     """An item that is waiting keeps its place when it gets another update.
 
