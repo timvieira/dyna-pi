@@ -235,6 +235,8 @@ All of this is sound.
 - **Theorem 2 has conditions.** A rule such as `e(X,Y) :- p(X)`, with a new variable, or `(X < Y+1) :- (X < Y)`, can run forever.
   So can a case with `X < Y+1` in its body. We do not reject them.
 - **Constraints on local variables.** `covers` treats local variables of the larger type as constants, so it can say no when the answer is yes. The type analysis has no such types.
+- **`$free` is not covered by the proofs.** `$free(X)` says that nothing else mentions $X$. That is a statement about the whole simple type, and not a constraint on a term, so sections 2 to 4 do
+  not apply to it. `covers` and `intersect` treat it as they did before, and that is wrong in some cases: they say that `f(X,Y)` with $Y$ free covers `f(s(X),X)` with $X$ free.
 - **The depth limit is still a heuristic.** `dop` (parse trees, depth 5) and `binomial` (arithmetic) took more than our time limit, before and after this change.
 - **Comparing a number with a symbol**, as in `0 < s`, raises a `TypeError`, as before.
 
