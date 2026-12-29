@@ -840,6 +840,11 @@ input/output declarations</summary>\
         if isinstance(want, base.Semiring): want = Program([Rule(query, want)], semiring=type(want))
         self.user_query(query).assert_equal(want, **kwargs)
 
+    def series(self, item):
+        "The value of `item` without a semiring: a formal power series, computed on demand.  See `Series`."
+        from dyna.series import Series
+        return Series(self, item)
+
     def solve_linear(self):
         "Linear solve for linearly recursive programs."
         from dyna.execute.linear import LinearSolve
