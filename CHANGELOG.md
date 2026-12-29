@@ -34,12 +34,13 @@ differed. It covers the changes since April 2026.
 - Fixed: a variable without a value, as in `goal += w(1) * (X = Y)`, was not summed over (#28).
 - Fixed: `scc_solver(magic=True)` raised a `KeyError` on some valid programs (#23).
 - Magic templates do not demand facts, which are there from the start. Some programs finish now that did not before (#26).
-- `solver2` looks items up by relation, so programs with many relations run faster (#37).
+- `solver2` looks items up by relation, so programs with many relations run faster (#37, #39).
 
 ### Transformations
 
 - **No variable disappears from a rule.** If a step removes the last mention of a variable, it leaves `$dom(X)`, so the sum over it is not lost (#30).
 - `abbreviate` gives each derivation one type, and refuses to drop an argument that the rule needs. This fixes several wrong values (#17, #29, #35).
+- Fixed: `abbreviate` could drop rules with free variables, such as `path(I,I)`, if its types came from a usefulness analysis for only some of the outputs (#40).
 - Folds: `folds_by` does not offer folds that change the meaning (#20), and finds folds for definitions that do not use all of their arguments (#22).
 - Fixed: `slash` and `lct` could lose derivations (#18).
 - Fixed: two crashes on builtins, in `prune_fast` after `abbreviate` and in the safety check for folds (#21).
