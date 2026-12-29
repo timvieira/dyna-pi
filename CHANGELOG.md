@@ -14,6 +14,9 @@ differed. It covers the changes since April 2026.
   ```
 - **Upgrade `semirings`.** Zero times infinity is now defined there, and older versions do not work (#32).
 - **`abbreviate` refuses input types that share an item**, such as `i(X,Y)` with `X` free and `i(1,Y)`. Before, it counted facts twice (#35).
+- **Builtins have no solution for values of the wrong type**, such as `Y is [] + 1`, and running the program warns about it. Before, this raised an
+  error or failed, depending on which arguments were known. `Y is f(X) * 2` has no solution either, since `f(X)` is read as a plain term. `Y is 1/0`
+  has no solution, and `Y is 0/0` raises `InstFault` (#42).
 - `Rewrites` has no `ALLOW_FREE_MERGE` argument any more (#35).
 
 ### Type analysis
@@ -35,6 +38,7 @@ differed. It covers the changes since April 2026.
 - Fixed: `scc_solver(magic=True)` raised a `KeyError` on some valid programs (#23).
 - Magic templates do not demand facts, which are there from the start. Some programs finish now that did not before (#26).
 - `solver2` looks items up by relation, so programs with many relations run faster (#37, #39).
+- Fixed: `-3 is abs(X)` gave 3 and -3, and `Y is [] + 0` gave `[]`. Both have no solution (#42).
 
 ### Transformations
 
