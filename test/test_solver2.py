@@ -6,6 +6,24 @@ from dyna import Program, InstFault
 from dyna.execute.solver2 import Solver
 
 
+def test_lookup_by_relation():
+    # items without variables, items with some, and a relation that nothing defines
+    p = Program("""
+    goal(X,Y) += f(X) * g(X,Y).
+    goal(X,Y) += f(X) * h(Y).
+    f(1). f(2).
+    g(X,X) += 3.
+    g(1,5) += 2.
+    """)
+    s = Solver(p)()
+    s.assert_equal("""
+    f(1). f(2). g(X,X) += 3. g(1,5) += 2.
+    goal(1,1) += 3. goal(2,2) += 3. goal(1,5) += 2.
+    """)
+    assert {x for r in s.relations.values() for x in r} == s.chart.keys()
+    assert s.user_query('g(X,Y)').metric(Program('g(X,X) += 3. g(1,5) += 2.')) == 0
+
+
 def test_limitation():
 
     p = Program("""

@@ -95,7 +95,7 @@ class Rule(Term):
         return any(
             (s != FAIL and s.is_non_specializing() and s(self.head) == other.head)
             for s in self.body._match_comm(
-                    other.body, 0,
+                    other.body, range(len(self.body)),
                     frozenset(range(len(other.body))),
                     s,
             )

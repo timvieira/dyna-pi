@@ -25,6 +25,7 @@ class Solver(BaseSolver):
         self.program = program
 
         self.chart = {}
+        self.relations = {}          # the chart by relation: {signature: {item: is it ground?}}
         self.change = {}
         self.agenda = AgendaType()
         self.debug = debug
@@ -98,6 +99,8 @@ class Solver(BaseSolver):
 #            self.chart_p[i] = Rule(r.head, V + v)
 
         self.chart[item] = v
+        if isinstance(item, Term):
+            self.relations.setdefault(item.signature, {}).setdefault(item, is_ground(item))
 
     def _forward_chaining(self):
         for r in self.program: self.init_rule(r)
@@ -201,11 +204,11 @@ class Solver(BaseSolver):
             return
 
         else:
-            for x, v in self.chart.items():   # XXX: use indexing!!!
-                #assert iswrap(x), x
+            for x, ground in self.relations.get(q.signature, {}).items():
+                v = self.chart[x]
                 if was is not None and x == was[0]:
                     v = was[1]
                     if v == self.zero: continue
-                x = fresh(x)
+                if not ground: x = fresh(x)
                 for _ in unify(x, q):
                     yield v

@@ -267,21 +267,29 @@ class Product(tuple):
         if s is Ellipsis: s = Subst()
         assert (isinstance(other, (tuple, Product)) and isinstance(i, int)
                 and isinstance(js, frozenset) and isinstance(s, Subst))
-        yield from self._match_comm(ys=other, i=i, js=js, s=s)
+        yield from self._match_comm(ys=other, todo=range(i, len(self)), js=js, s=s)
 
     def _match_comm(
         self, ys,
-        i: 'cursor into x',
+        todo: 'indices in x that are left',
         js: 'available indices in y',
         s: 'current substitution map',
     ):
-        if s == FAIL: return
-        if i == len(self):
+        # The subgoal with the fewest candidates goes first.  From left to right,
+        # n subgoals that look alike could take n! attempts.
+        if s == FAIL or len(todo) != len(js): return
+        if not todo:
             yield s
             return
-        if len(self) - i != len(js): return
-        for j in sorted(js):
-            yield from self._match_comm(ys=ys, i=i+1, js=js - {j}, s=s.copy().cover(self[i], ys[j]))
+        best = None
+        for i in todo:
+            found = [(j, t) for j in sorted(js) if (t := s.copy().cover(self[i], ys[j])) != FAIL]
+            if best is None or len(found) < len(best[1]): best = (i, found)
+            if len(found) <= 1: break
+        i, found = best
+        todo = [k for k in todo if k != i]
+        for j, t in found:
+            yield from self._match_comm(ys, todo, js - {j}, t)
 
 #    def subproduct(self, ys):
 #        "enumerate continguous subproducts of `self` (for non-commutative semirings)."
