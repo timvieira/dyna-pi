@@ -3,6 +3,9 @@ Comprehensive tests for all builtins in every supported mode.
 Tests both solver1 and solver2.
 """
 
+import warnings
+
+import pytest
 from arsenal.assertions import assert_throws
 
 from dyna import Program, InstFault
@@ -447,3 +450,54 @@ def test_is_builtin_classification():
 if __name__ == '__main__':
     from arsenal.testing_framework import testing_framework
     testing_framework(globals())
+
+
+def solutions(query, *variables):
+    "The solutions of one builtin subgoal, as tuples of values for the variables."
+    p = Program(f'f({",".join(variables)}) += {query}.')
+    return [x.args for x in Solver2(p)().chart]
+
+
+@pytest.mark.filterwarnings('ignore:.*has no solution')
+def test_values_of_the_wrong_type():
+    """A builtin is a relation on numbers or strings, so other values have no solution, whichever arguments are known."""
+
+    for query in ['Y is [] + 1', 'Y is 1 + []', 'Y is [] + 0', 'Y is 0 + a', '1 is [] + Y', '[] is Y + 1', 'Y is "a" + 1',
+                  'Y is [] - 1', 'Y is 1 - a', 'Y is [] * 2', 'Y is [] * 1', '[] is Y * 2', 'Y is "a" * "b"', 'Y is s(z) + 1',
+                  'Y is [] / 2', 'Y is 2 / []', 'Y is -a', 'Y is +a', 'Y is abs(a)', 'a is abs(Y)', 'Y is !a', 'Y is !3',
+                  'Y is min(a, 1)', 'Y is max("a", 1)', 'true is range(Y, a, 3)', 'true is range(Y, 0, [])']:
+        assert solutions(query, 'Y') == [], query
+
+
+def test_no_number_fits():
+    """No number solves these."""
+    assert solutions('Y is 1 / 0', 'Y') == []
+    assert solutions('3 is Y * 0', 'Y') == []
+    assert solutions('-3 is abs(Y)', 'Y') == []
+
+
+def test_every_number_fits():
+    """These have infinitely many solutions, so the solver has to refuse."""
+    for query in ['Y is 0 / 0', '0 is Y * 0', '0 is 0 * Y']:
+        with assert_throws(InstFault):
+            solutions(query, 'Y')
+
+
+def test_nested_expressions_are_refused():
+    """An expression inside another is not a value of the wrong type."""
+    for query in ['Y is (2 + X) * 2, X = 1', 'Y is (X + 1) / 2, X = 1', 'Y is 5 - (X * 2), X = 1', 'Y is -(X + 1), X = 1',
+                  'Y is min(X + 1, 3), X = 1']:
+        with assert_throws(InstFault):
+            solutions(query, 'Y')
+
+
+def test_warning_for_the_wrong_type():
+    """Running a program warns once for each operation.  Transforming it does not, nor does a failure with the right types."""
+    p = Program('f(Y) += d(X), Y is X + 1.  d([]) += 1.  d(a) += 1.  d(3) += 1.')
+    with pytest.warns(UserWarning, match='has no solution') as seen:
+        assert set(Solver2(p)().chart) == set(Solver2(Program('f(4) += 1.  d([]) += 1.  d(a) += 1.  d(3) += 1.'))().chart)
+    assert len(seen) == 1
+    with warnings.catch_warnings():
+        warnings.simplefilter('error')
+        p.unfold(0, 0)
+        assert solutions('3 is Y * 0', 'Y') == []
