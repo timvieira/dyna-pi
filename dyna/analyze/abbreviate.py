@@ -13,6 +13,11 @@ from dyna import (
 )
 
 
+def values(t):
+    "The type `t` as a set of ground items.  `$free` and `$bound` do not say which ones those are."
+    return Rule(t.head, *[c for c in t.body if c.fn not in {'$free', '$bound'}])
+
+
 def body(x): return x.body if isinstance(x, Rule) else [x]
 
 
@@ -116,7 +121,7 @@ class Abbreviate(TransformedProgram):
         assert self.types.only_useful, f'no type covers `{head_type}`'
 
         # The usefulness analysis leaves out items that the outputs do not need.  Specialize the rule to the others.
-        some = [t for t in self.types.chart if not self.types.rewrites.disjoint(copy, t)]
+        some = [t for t in self.types.chart if not self.types.rewrites.disjoint(values(copy), values(t))]
         self.__check_separate(some)        # an item with two of these types would be counted twice
         for t in self.types.chart.lookup(head_type.head):          # this unifies the head with the type's
             if t.i not in {s.i for s in some}: continue
@@ -127,7 +132,6 @@ class Abbreviate(TransformedProgram):
 
     def __check_separate(self, types):
         "Check that no ground item has two of these types."
-        def values(t): return Rule(t.head, *[c for c in t.body if c.fn not in {'$free', '$bound'}])
         for s, t in combinations(types, 2):
             both = self.types.rewrites.intersect(values(s), values(t))
             assert both is None, f'the types `{s}` and `{t}` overlap'
