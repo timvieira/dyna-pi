@@ -83,6 +83,11 @@ def test_match_comm():
     test_case('f(X) * f(Y) * f(Z)', 'f(1) * f(B) * f(C)', 0)
     test_case('f(X) * f(Y) * f(1)', 'f(1) * f(B) * f(C)', 2)
 
+    # subgoals that look alike, and only the ones after them tell which is which
+    alike = [f'f(X{i})' for i in range(10)]
+    apart = [f'g(X{i},{i})' for i in range(10)]
+    test_case(' * '.join(alike + apart), ' * '.join(alike[::-1] + apart).replace('X', 'Y'), 1)
+
     #test_case('f(I,J) * f(K,L)', 'f(A,B) * f(B,C) * f(C,D) * f(D,E)', 3)
 
 
