@@ -159,10 +159,11 @@ class DynaTransformer(Transformer):
 
 class Parser:
 
-    def __init__(self, grammar):
+    def __init__(self, grammar, start='start', transformer=None):
         self.grammar = grammar
-        self.transformer = DynaTransformer()
+        self.transformer = DynaTransformer() if transformer is None else transformer
         self.parser = Lark(grammar,
+                           start = start,
                            parser = 'lalr',
                            lexer = 'contextual',
                            propagate_positions = True,
