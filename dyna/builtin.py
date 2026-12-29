@@ -2,6 +2,8 @@
 Built-in relations.
 """
 
+import warnings
+
 import numpy as np
 from dyna.term import (
     unify, Var, Term, unifies, deref, snap, fresh, covers, is_var, Product,
@@ -19,9 +21,27 @@ def isnum(Q): return isinstance(Q, (float, int, bool, np.int64, np.int32, np.flo
 def isstr(Q): return isinstance(Q, str)
 def isvar(Q): return isinstance(Q, Var)
 
-def assert_type(x, t):
-    if not isinstance(x, t): raise InstFault(f'expected {t.__name__}, got {x!r}')
-    return x
+
+# A builtin is a relation.  `X is Y + Z` holds for the triples with x = y + z, over numbers, or over strings, where `+`
+# joins them.  A value of another type is in no triple, so `X is [] + 1` has no solution.  That does not depend on
+# which arguments are known.  These are the types of (value, *arguments).
+SIGNATURES = {
+    ('+', 1): [(isnum, isnum)],
+    ('-', 1): [(isnum, isnum)],
+    ('abs', 1): [(isnum, isnum)],
+    ('!', 1): [(isbool, isbool)],
+    ('+', 2): [(isnum, isnum, isnum), (isstr, isstr, isstr)],
+    ('*', 2): [(isnum, isnum, isnum), (isstr, isstr, isnum)],
+    ('min', 2): [(isnum, isnum, isnum), (isstr, isstr, isstr)],
+    ('max', 2): [(isnum, isnum, isnum), (isstr, isstr, isstr)],
+    ('range', 3): [(isbool, isint, isint, isint)],
+}
+
+
+def well_typed(op, *xs):
+    "Can the relation of `op` hold for the value and arguments `xs`, whatever the variables among them are?"
+    if op not in SIGNATURES: return True
+    return any(all(isvar(x) or t(x) for x, t in zip(xs, ts)) for ts in SIGNATURES[op])
 
 
 class BuiltinConstraint(Term):
@@ -114,6 +134,13 @@ class Builtins:
 
     def __init__(self, solver):
         self.solver = solver
+        self.warned = set()
+
+    def warn(self, q, op):
+        "Say that `q` failed because of a value of the wrong type.  Once for each operation, and only when a program runs."
+        if getattr(self.solver, 'program', None) is None or op in self.warned: return
+        self.warned.add(op)
+        warnings.warn(f'`{q}` has no solution: `{op[0]}` does not apply to values of these types', stacklevel=2)
 
     def __repr__(self):
         return '<Builtins>'
@@ -190,6 +217,14 @@ class Builtins:
                     f'Use `=` instead of `is` for unification.'
                 )
 
+            xs = [v, *map(snap, k.args)]
+            if not well_typed((k.fn, k.arity), *xs):
+                # `Y is (X + 1) * 2`: an expression is not a value yet
+                if any(isinstance(x, Term) and x.fn in IS_RHS_OPS and x.arity > 0 for x in xs):
+                    raise InstFault(f'`{q}`: nested expressions are not supported')
+                self.warn(q, (k.fn, k.arity))
+                return
+
             if k.arity == 1:
                 # X is Y * Z
                 [Y] = k.args; X = v
@@ -215,7 +250,7 @@ class Builtins:
                         yield from unify(X, abs(Y))
                         return
                     if isnum(X):
-                        for y in {+X, -X}:
+                        for y in {+X, -X} if X >= 0 else ():
                             yield from unify(Y, y)
                         return
 
@@ -274,10 +309,10 @@ class Builtins:
 
                 elif k.fn == '!':
                     if not isvar(Y):
-                        yield from unify(X, not assert_type(Y,bool))
+                        yield from unify(X, not Y)
                         return
                     if not isvar(X):
-                        yield from unify(Y, not assert_type(X,bool))
+                        yield from unify(Y, not X)
                         return
 
             if k.arity == 2:
@@ -296,20 +331,19 @@ class Builtins:
                             yield from unify(X, Y * Z)
                             return
                         # TODO: we can solve for K in some cases, e.g., `"aaaaa" is "a" * K`.
-                        # Can't multiply string by anything other than an int.
-                        raise TypeError(q)
 
                     else:
                         # numeric cases
                         if isnum(Y) and isnum(Z):
                             yield from unify(X, Y * Z)
                             return
-                        if isnum(X) and isnum(Y):
-                            yield from unify(Z, X / Y)
-                            return
-                        if isnum(X) and isnum(Z):
-                            yield from unify(Y, X / Z)
-                            return
+                        for a, b in [(Y, Z), (Z, Y)]:       # solve X is a * b for b
+                            if isnum(X) and isnum(a):
+                                if a != 0:
+                                    yield from unify(b, X / a)
+                                elif X == 0:
+                                    raise InstFault(f'`{q}`: every number is a solution')
+                                return
 
                         # identity elements
                         if isnum(Y) and Y == 1:
