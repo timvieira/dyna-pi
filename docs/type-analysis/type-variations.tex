@@ -1,0 +1,2535 @@
+\documentclass[10pt]{article}\usepackage[T1]{fontenc}\usepackage[utf8]{inputenc}\usepackage{lmodern,xcolor,listings,amsmath,amssymb,textcomp}\usepackage[margin=.8in]{geometry}\usepackage[hidelinks]{hyperref}
+\definecolor{add}{rgb}{0,.42,.16}\definecolor{del}{rgb}{.65,.1,.1}
+\lstset{basicstyle=\ttfamily\footnotesize,columns=fullflexible,keepspaces=true,aboveskip=2pt,belowskip=2pt,xleftmargin=1em}
+\lstdefinestyle{same}{}\lstdefinestyle{new}{basicstyle=\ttfamily\footnotesize\color{add}}\lstdefinestyle{old}{basicstyle=\ttfamily\footnotesize\color{del}}\lstdefinestyle{prog}{basicstyle=\ttfamily\footnotesize\color{black!65}}
+\setlength{\parindent}{0pt}\setlength{\parskip}{3pt}\begin{document}
+{\Large\bfseries Variations on the types of 16 programs}\\[2pt]What the new type analysis infers, and how it changes when the types change. 28 December 2026.
+
+\textbf{How to read this.} Each program starts with a base version. For each variation, the types that differ from the base are marked: \textcolor{add}{\texttt{+} is new}, \textcolor{del}{\texttt{-} is gone}, and unmarked types are shared.
+``Dead'' rules can never fire. Lists and trees are shown at depth 1, with a note where depth 3 says more. Other programs are at depth 5. No result was less precise than dyna-pi's.
+\tableofcontents\bigskip
+\section{cky3}
+
+\begin{lstlisting}[style=prog]
+phrase(X,I,K) += rewrite(X,Y,Z) * phrase(Y,I,J) * phrase(Z,J,K).
+phrase(X,I,K) += rewrite(X,Y) * phrase(Y,I,K).
+phrase(X,I,K) += rewrite(X,Y) * word(Y,I,K).
+goal += length(N) * phrase("ROOT",0,N).
+inputs: word(_,_,_); length(_); rewrite(_,_,_); rewrite(_,_).
+outputs: goal.
+\end{lstlisting}
+
+\subsection*{Base: no order}
+
+{\footnotesize\itshape Input types and rules}
+\begin{lstlisting}[style=prog]
+word(X,I,K) :- w(X), n(I), n(K). length(I) :- n(I). rewrite(X,Y) :- k(X), k(Y). rewrite(X,Y)
+:- k(X), w(Y). rewrite(X,Y,Z) :- k(X), k(Y), k(Z). k("ROOT"). n(0). fail :- k(X), w(X). fail
+:- k(X), n(X). fail :- w(X), n(X).
+\end{lstlisting}
+
+{\footnotesize\itshape Inferred}
+
+\begin{lstlisting}[style=same]
+goal
+phrase(X,Y,Z) :- k(X), n(Y), n(Z)
+\end{lstlisting}
+
+\subsection*{I $<$ K}
+
+{\footnotesize\itshape Input types and rules}
+\begin{lstlisting}[style=prog]
+word(X,I,K) :- w(X), n(I), n(K), (I < K). length(I) :- n(I). rewrite(X,Y) :- k(X), k(Y).
+rewrite(X,Y) :- k(X), w(Y). rewrite(X,Y,Z) :- k(X), k(Y), k(Z). k("ROOT"). n(0). fail :-
+k(X), w(X). fail :- k(X), n(X). fail :- w(X), n(X). (I < K) :- (I < J), (J < K). fail :- (I
+< I).
+\end{lstlisting}
+
+{\footnotesize\itshape Inferred}
+
+\begin{lstlisting}[style=same]
+  goal
+\end{lstlisting}
+\begin{lstlisting}[style=new]
++ phrase(X,Y,Z) :- Y < Z, k(X), n(Y), n(Z)
+\end{lstlisting}
+\begin{lstlisting}[style=old]
+- phrase(X,Y,Z) :- k(X), n(Y), n(Z)
+\end{lstlisting}
+
+\subsection*{I $<$ K, but transitivity not stated}
+
+{\footnotesize\itshape Input types and rules}
+\begin{lstlisting}[style=prog]
+word(X,I,K) :- w(X), n(I), n(K), (I < K). length(I) :- n(I). rewrite(X,Y) :- k(X), k(Y).
+rewrite(X,Y) :- k(X), w(Y). rewrite(X,Y,Z) :- k(X), k(Y), k(Z). k("ROOT"). n(0). fail :-
+k(X), w(X). fail :- k(X), n(X). fail :- w(X), n(X). fail :- (I < I).
+\end{lstlisting}
+
+{\footnotesize\itshape Inferred}
+
+\begin{lstlisting}[style=same]
+  goal
+  phrase(X,Y,Z) :- k(X), n(Y), n(Z)
+\end{lstlisting}
+
+\subsection*{Words are adjacent: adj(I,K), adj implies $<$}
+
+{\footnotesize\itshape Input types and rules}
+\begin{lstlisting}[style=prog]
+word(X,I,K) :- w(X), n(I), n(K), adj(I,K). length(I) :- n(I). rewrite(X,Y) :- k(X), k(Y).
+rewrite(X,Y) :- k(X), w(Y). rewrite(X,Y,Z) :- k(X), k(Y), k(Z). k("ROOT"). n(0). fail :-
+k(X), w(X). fail :- k(X), n(X). fail :- w(X), n(X). (I < K) :- (I < J), (J < K). fail :- (I
+< I). (I < K) :- adj(I,K).
+\end{lstlisting}
+
+{\footnotesize\itshape Inferred}
+
+\begin{lstlisting}[style=same]
+  goal
+\end{lstlisting}
+\begin{lstlisting}[style=new]
++ phrase(X,Y,Z) :- Y < Z, k(X), n(Y), n(Z)
+\end{lstlisting}
+\begin{lstlisting}[style=old]
+- phrase(X,Y,Z) :- k(X), n(Y), n(Z)
+\end{lstlisting}
+
+\subsection*{Adjacent, and no unary rules over nonterminals}
+
+{\footnotesize\itshape Input types and rules}
+\begin{lstlisting}[style=prog]
+word(X,I,K) :- w(X), n(I), n(K), adj(I,K). length(I) :- n(I). rewrite(X,Y) :- k(X), w(Y).
+rewrite(X,Y,Z) :- k(X), k(Y), k(Z). k("ROOT"). n(0). fail :- k(X), w(X). fail :- k(X), n(X).
+fail :- w(X), n(X). (I < K) :- (I < J), (J < K). fail :- (I < I). (I < K) :- adj(I,K).
+\end{lstlisting}
+
+{\footnotesize\itshape Inferred}
+
+\begin{lstlisting}[style=same]
+  goal
+\end{lstlisting}
+\begin{lstlisting}[style=new]
++ phrase(X,Y,Z) :- Y < Z, k(X), n(Y), n(Z)
+\end{lstlisting}
+\begin{lstlisting}[style=old]
+- phrase(X,Y,Z) :- k(X), n(Y), n(Z)
+\end{lstlisting}
+
+{\footnotesize\itshape Dead rules}
+\begin{lstlisting}[style=same]
+  phrase(X0,X1,X2) :- rewrite(X0,X3), phrase(X3,X1,X2)
+\end{lstlisting}
+
+\subsection*{Adjacent, preterminals t apart from nonterminals k}
+
+{\footnotesize\itshape Input types and rules}
+\begin{lstlisting}[style=prog]
+word(X,I,K) :- w(X), n(I), n(K), adj(I,K). length(I) :- n(I). rewrite(X,Y) :- t(X), w(Y).
+rewrite(X,Y,Z) :- k(X), k(Y), k(Z). rewrite(X,Y,Z) :- k(X), t(Y), t(Z). rewrite(X,Y,Z) :-
+k(X), t(Y), k(Z). rewrite(X,Y,Z) :- k(X), k(Y), t(Z). k("ROOT"). n(0). fail :- k(X), w(X).
+fail :- k(X), n(X). fail :- w(X), n(X). (I < K) :- (I < J), (J < K). fail :- (I < I). (I <
+K) :- adj(I,K). fail :- t(X), k(X). fail :- t(X), w(X). fail :- t(X), n(X).
+\end{lstlisting}
+
+{\footnotesize\itshape Inferred}
+
+\begin{lstlisting}[style=same]
+  goal
+\end{lstlisting}
+\begin{lstlisting}[style=new]
++ phrase(X,Y,Z) :- Y < Z, k(X), n(Y), n(Z)
++ phrase(X,Y,Z) :- adj(Y,Z), n(Y), n(Z), t(X)
+\end{lstlisting}
+\begin{lstlisting}[style=old]
+- phrase(X,Y,Z) :- k(X), n(Y), n(Z)
+\end{lstlisting}
+
+{\footnotesize\itshape Dead rules}
+\begin{lstlisting}[style=same]
+  phrase(X0,X1,X2) :- rewrite(X0,X3), phrase(X3,X1,X2)
+\end{lstlisting}
+
+\subsection*{Right-linear grammar: k $\to$ t k, k $\to$ t t}
+
+{\footnotesize\itshape Input types and rules}
+\begin{lstlisting}[style=prog]
+word(X,I,K) :- w(X), n(I), n(K), adj(I,K). length(I) :- n(I). rewrite(X,Y) :- t(X), w(Y).
+rewrite(X,Y,Z) :- k(X), t(Y), k(Z). rewrite(X,Y,Z) :- k(X), t(Y), t(Z). k("ROOT"). n(0).
+fail :- k(X), w(X). fail :- k(X), n(X). fail :- w(X), n(X). (I < K) :- (I < J), (J < K).
+fail :- (I < I). (I < K) :- adj(I,K). fail :- t(X), k(X). fail :- t(X), w(X). fail :- t(X),
+n(X).
+\end{lstlisting}
+
+{\footnotesize\itshape Inferred}
+
+\begin{lstlisting}[style=same]
+  goal
+\end{lstlisting}
+\begin{lstlisting}[style=new]
++ phrase(X,Y,Z) :- Y < Z, k(X), n(Y), n(Z)
++ phrase(X,Y,Z) :- adj(Y,Z), n(Y), n(Z), t(X)
+\end{lstlisting}
+\begin{lstlisting}[style=old]
+- phrase(X,Y,Z) :- k(X), n(Y), n(Z)
+\end{lstlisting}
+
+{\footnotesize\itshape Dead rules}
+\begin{lstlisting}[style=same]
+  phrase(X0,X1,X2) :- rewrite(X0,X3), phrase(X3,X1,X2)
+\end{lstlisting}
+
+\subsection*{k $\to$ t k only (no base case)}
+
+{\footnotesize\itshape Input types and rules}
+\begin{lstlisting}[style=prog]
+word(X,I,K) :- w(X), n(I), n(K), adj(I,K). length(I) :- n(I). rewrite(X,Y) :- t(X), w(Y).
+rewrite(X,Y,Z) :- k(X), t(Y), k(Z). k("ROOT"). n(0). fail :- k(X), w(X). fail :- k(X), n(X).
+fail :- w(X), n(X). (I < K) :- (I < J), (J < K). fail :- (I < I). (I < K) :- adj(I,K). fail
+:- t(X), k(X). fail :- t(X), w(X). fail :- t(X), n(X).
+\end{lstlisting}
+
+{\footnotesize\itshape Inferred}
+
+\begin{lstlisting}[style=new]
++ phrase(X,Y,Z) :- adj(Y,Z), n(Y), n(Z), t(X)
+\end{lstlisting}
+\begin{lstlisting}[style=old]
+- goal
+- phrase(X,Y,Z) :- k(X), n(Y), n(Z)
+\end{lstlisting}
+
+{\footnotesize\itshape Dead rules}
+\begin{lstlisting}[style=same]
+  phrase(X0,X1,X2) :- rewrite(X0,X3,X4), phrase(X3,X1,X5), phrase(X4,X5,X2)
+  phrase(X0,X1,X2) :- rewrite(X0,X3), phrase(X3,X1,X2)
+  goal :- length(X0), phrase("ROOT",0,X0)
+\end{lstlisting}
+
+\textbf{The output is impossible.}
+
+\subsection*{No lexical rules}
+
+{\footnotesize\itshape Input types and rules}
+\begin{lstlisting}[style=prog]
+word(X,I,K) :- w(X), n(I), n(K). length(I) :- n(I). rewrite(X,Y) :- k(X), k(Y).
+rewrite(X,Y,Z) :- k(X), k(Y), k(Z). k("ROOT"). n(0). fail :- k(X), w(X). fail :- k(X), n(X).
+fail :- w(X), n(X).
+\end{lstlisting}
+
+{\footnotesize\itshape Inferred}
+
+\begin{lstlisting}[style=old]
+- goal
+- phrase(X,Y,Z) :- k(X), n(Y), n(Z)
+\end{lstlisting}
+
+{\footnotesize\itshape Dead rules}
+\begin{lstlisting}[style=same]
+  phrase(X0,X1,X2) :- rewrite(X0,X3,X4), phrase(X3,X1,X5), phrase(X4,X5,X2)
+  phrase(X0,X1,X2) :- rewrite(X0,X3), phrase(X3,X1,X2)
+  phrase(X0,X1,X2) :- rewrite(X0,X3), word(X3,X1,X2)
+  goal :- length(X0), phrase("ROOT",0,X0)
+\end{lstlisting}
+
+\textbf{The output is impossible.}
+
+\subsection*{No lexical rules, k and w may overlap}
+
+{\footnotesize\itshape Input types and rules}
+\begin{lstlisting}[style=prog]
+word(X,I,K) :- w(X), n(I), n(K). length(I) :- n(I). rewrite(X,Y) :- k(X), k(Y).
+rewrite(X,Y,Z) :- k(X), k(Y), k(Z). k("ROOT"). n(0).
+\end{lstlisting}
+
+{\footnotesize\itshape Inferred}
+
+\begin{lstlisting}[style=same]
+  goal
+  phrase(X,Y,Z) :- k(X), n(Y), n(Z)
+\end{lstlisting}
+
+\subsection*{Word arguments in the wrong order}
+
+{\footnotesize\itshape Input types and rules}
+\begin{lstlisting}[style=prog]
+word(I,X,K) :- w(X), n(I), n(K). length(I) :- n(I). rewrite(X,Y) :- k(X), k(Y). rewrite(X,Y)
+:- k(X), w(Y). rewrite(X,Y,Z) :- k(X), k(Y), k(Z). k("ROOT"). n(0). fail :- k(X), w(X). fail
+:- k(X), n(X). fail :- w(X), n(X).
+\end{lstlisting}
+
+{\footnotesize\itshape Inferred}
+
+\begin{lstlisting}[style=old]
+- goal
+- phrase(X,Y,Z) :- k(X), n(Y), n(Z)
+\end{lstlisting}
+
+{\footnotesize\itshape Dead rules}
+\begin{lstlisting}[style=same]
+  phrase(X0,X1,X2) :- rewrite(X0,X3,X4), phrase(X3,X1,X5), phrase(X4,X5,X2)
+  phrase(X0,X1,X2) :- rewrite(X0,X3), phrase(X3,X1,X2)
+  phrase(X0,X1,X2) :- rewrite(X0,X3), word(X3,X1,X2)
+  goal :- length(X0), phrase("ROOT",0,X0)
+\end{lstlisting}
+
+\textbf{The output is impossible.}
+
+\subsection*{ROOT is never rewritten}
+
+{\footnotesize\itshape Input types and rules}
+\begin{lstlisting}[style=prog]
+word(X,I,K) :- w(X), n(I), n(K). length(I) :- n(I). rewrite(X,Y) :- x(X), k(Y). rewrite(X,Y)
+:- x(X), w(Y). rewrite(X,Y,Z) :- x(X), k(Y), k(Z). k("ROOT"). n(0). fail :- k(X), w(X). fail
+:- k(X), n(X). fail :- w(X), n(X). k(X) :- x(X). fail :- x("ROOT").
+\end{lstlisting}
+
+{\footnotesize\itshape Inferred}
+
+\begin{lstlisting}[style=new]
++ phrase(X,Y,Z) :- n(Y), n(Z), x(X)
+\end{lstlisting}
+\begin{lstlisting}[style=old]
+- goal
+- phrase(X,Y,Z) :- k(X), n(Y), n(Z)
+\end{lstlisting}
+
+{\footnotesize\itshape Dead rules}
+\begin{lstlisting}[style=same]
+  goal :- length(X0), phrase("ROOT",0,X0)
+\end{lstlisting}
+
+\textbf{The output is impossible.}
+
+\subsection*{0 is the first position: nothing is $<$ 0}
+
+{\footnotesize\itshape Input types and rules}
+\begin{lstlisting}[style=prog]
+word(X,I,K) :- w(X), n(I), n(K), (I < K). length(I) :- n(I). rewrite(X,Y) :- k(X), k(Y).
+rewrite(X,Y) :- k(X), w(Y). rewrite(X,Y,Z) :- k(X), k(Y), k(Z). k("ROOT"). n(0). fail :-
+k(X), w(X). fail :- k(X), n(X). fail :- w(X), n(X). (I < K) :- (I < J), (J < K). fail :- (I
+< I). fail :- (I < 0).
+\end{lstlisting}
+
+{\footnotesize\itshape Inferred}
+
+\begin{lstlisting}[style=same]
+  goal
+\end{lstlisting}
+\begin{lstlisting}[style=new]
++ phrase(X,Y,Z) :- Y < Z, k(X), n(Y), n(Z)
+\end{lstlisting}
+\begin{lstlisting}[style=old]
+- phrase(X,Y,Z) :- k(X), n(Y), n(Z)
+\end{lstlisting}
+
+\subsection*{Words connect even and odd positions}
+
+{\footnotesize\itshape Input types and rules}
+\begin{lstlisting}[style=prog]
+word(X,I,K) :- w(X), e(I), o(K). word(X,I,K) :- w(X), o(I), e(K). length(I) :- e(I).
+length(I) :- o(I). rewrite(X,Y) :- k(X), k(Y). rewrite(X,Y) :- k(X), w(Y). rewrite(X,Y,Z) :-
+k(X), k(Y), k(Z). k("ROOT"). e(0). fail :- k(X), w(X). fail :- k(X), e(X). fail :- k(X),
+o(X). fail :- w(X), e(X). fail :- w(X), o(X). fail :- e(X), o(X).
+\end{lstlisting}
+
+{\footnotesize\itshape Inferred}
+
+\begin{lstlisting}[style=same]
+  goal
+\end{lstlisting}
+\begin{lstlisting}[style=new]
++ phrase(X,Y,Z) :- e(Y), e(Z), k(X)
++ phrase(X,Y,Z) :- e(Y), k(X), o(Z)
++ phrase(X,Y,Z) :- e(Z), k(X), o(Y)
++ phrase(X,Y,Z) :- k(X), o(Y), o(Z)
+\end{lstlisting}
+\begin{lstlisting}[style=old]
+- phrase(X,Y,Z) :- k(X), n(Y), n(Z)
+\end{lstlisting}
+
+\subsection*{Even/odd, sentence length is odd, grammar is k $\to$ t t, t $\to$ w}
+
+{\footnotesize\itshape Input types and rules}
+\begin{lstlisting}[style=prog]
+word(X,I,K) :- w(X), e(I), o(K). word(X,I,K) :- w(X), o(I), e(K). length(I) :- o(I).
+rewrite(X,Y) :- t(X), w(Y). rewrite(X,Y,Z) :- k(X), t(Y), t(Z). k("ROOT"). e(0). fail :-
+k(X), w(X). fail :- k(X), e(X). fail :- k(X), o(X). fail :- k(X), t(X). fail :- w(X), e(X).
+fail :- w(X), o(X). fail :- w(X), t(X). fail :- e(X), o(X). fail :- e(X), t(X). fail :-
+o(X), t(X).
+\end{lstlisting}
+
+{\footnotesize\itshape Inferred}
+
+\begin{lstlisting}[style=new]
++ phrase(X,Y,Z) :- e(Y), e(Z), k(X)
++ phrase(X,Y,Z) :- e(Y), o(Z), t(X)
++ phrase(X,Y,Z) :- e(Z), o(Y), t(X)
++ phrase(X,Y,Z) :- k(X), o(Y), o(Z)
+\end{lstlisting}
+\begin{lstlisting}[style=old]
+- goal
+- phrase(X,Y,Z) :- k(X), n(Y), n(Z)
+\end{lstlisting}
+
+{\footnotesize\itshape Dead rules}
+\begin{lstlisting}[style=same]
+  phrase(X0,X1,X2) :- rewrite(X0,X3), phrase(X3,X1,X2)
+  goal :- length(X0), phrase("ROOT",0,X0)
+\end{lstlisting}
+
+\textbf{The output is impossible.}
+
+\subsection*{Positions are states of an automaton with start 0, final f}
+
+{\footnotesize\itshape Input types and rules}
+\begin{lstlisting}[style=prog]
+word(X,I,K) :- w(X), q(I), q(K). length(I) :- f(I). rewrite(X,Y) :- k(X), k(Y). rewrite(X,Y)
+:- k(X), w(Y). rewrite(X,Y,Z) :- k(X), k(Y), k(Z). k("ROOT"). q(0). q(X) :- f(X). fail :-
+k(X), w(X). fail :- k(X), q(X). fail :- w(X), q(X).
+\end{lstlisting}
+
+{\footnotesize\itshape Inferred}
+
+\begin{lstlisting}[style=same]
+  goal
+\end{lstlisting}
+\begin{lstlisting}[style=new]
++ phrase(X,Y,Z) :- k(X), q(Y), q(Z)
+\end{lstlisting}
+\begin{lstlisting}[style=old]
+- phrase(X,Y,Z) :- k(X), n(Y), n(Z)
+\end{lstlisting}
+
+\subsection*{Goal length is 0 (z), words have I $<$ K}
+
+{\footnotesize\itshape Input types and rules}
+\begin{lstlisting}[style=prog]
+word(X,I,K) :- w(X), n(I), n(K), (I < K). length(I) :- z(I). rewrite(X,Y) :- k(X), k(Y).
+rewrite(X,Y) :- k(X), w(Y). rewrite(X,Y,Z) :- k(X), k(Y), k(Z). k("ROOT"). n(0). fail :-
+k(X), w(X). fail :- k(X), n(X). fail :- w(X), n(X). (I < K) :- (I < J), (J < K). fail :- (I
+< I). fail :- z(X), (Y < X). n(X) :- z(X).
+\end{lstlisting}
+
+{\footnotesize\itshape Inferred}
+
+\begin{lstlisting}[style=new]
++ phrase(X,Y,Z) :- Y < Z, k(X), n(Y), n(Z)
+\end{lstlisting}
+\begin{lstlisting}[style=old]
+- goal
+- phrase(X,Y,Z) :- k(X), n(Y), n(Z)
+\end{lstlisting}
+
+{\footnotesize\itshape Dead rules}
+\begin{lstlisting}[style=same]
+  goal :- length(X0), phrase("ROOT",0,X0)
+\end{lstlisting}
+
+\textbf{The output is impossible.}
+
+\section{earley}
+
+\begin{lstlisting}[style=prog]
+phrase(X,Needed,I,I) += rewrite(X,Needed).
+phrase(X,Needed,I,K) += phrase(X,[W|Needed],I,J) * word(W,J,K).
+phrase(X,Needed,I,K) += phrase(X,[Y|Needed],I,J) * phrase(Y,[],J,K).
+goal += phrase(s,[],0,N) * length(N).
+inputs: rewrite(_,_); length(_); word(_,_,_).
+outputs: goal.
+\end{lstlisting}
+
+\subsection*{Base: right sides are lists of nonterminals and words, no order}
+
+{\footnotesize\itshape Input types and rules}
+\begin{lstlisting}[style=prog]
+word(X,I,K) :- w(X), n(I), n(K). length(I) :- n(I). rewrite(X,Ys) :- k(X), vs(Ys). vs([]).
+v(X) :- vs([X|Xs]). vs(Xs) :- vs([X|Xs]). v(X) :- k(X). v(X) :- w(X). k(s). n(0). fail :-
+k(X), w(X).
+\end{lstlisting}
+
+{\footnotesize\itshape Inferred}
+
+\begin{lstlisting}[style=same]
+goal
+phrase(X,Y,Z,Z) :- k(X), vs(Y)
+phrase(X,Y,Z,I) :- k(X), n(I), n(Z), vs(Y)
+\end{lstlisting}
+
+Merging overlapping types would leave:
+\begin{lstlisting}[style=prog]
+  goal
+  phrase(X,Y,Z,I) :- k(X), vs(Y)
+\end{lstlisting}
+
+\subsection*{I $<$ K}
+
+{\footnotesize\itshape Input types and rules}
+\begin{lstlisting}[style=prog]
+word(X,I,K) :- w(X), n(I), n(K), (I < K). length(I) :- n(I). rewrite(X,Ys) :- k(X), vs(Ys).
+vs([]). v(X) :- vs([X|Xs]). vs(Xs) :- vs([X|Xs]). v(X) :- k(X). v(X) :- w(X). k(s). n(0).
+fail :- k(X), w(X). (I < K) :- (I < J), (J < K). fail :- (I < I).
+\end{lstlisting}
+
+{\footnotesize\itshape Inferred}
+
+\begin{lstlisting}[style=same]
+  goal
+  phrase(X,Y,Z,Z) :- k(X), vs(Y)
+\end{lstlisting}
+\begin{lstlisting}[style=new]
++ phrase(X,Y,Z,I) :- Z < I, k(X), n(I), n(Z), vs(Y)
+\end{lstlisting}
+\begin{lstlisting}[style=old]
+- phrase(X,Y,Z,I) :- k(X), n(I), n(Z), vs(Y)
+\end{lstlisting}
+
+\subsection*{Right sides hold nonterminals only, k and w disjoint}
+
+{\footnotesize\itshape Input types and rules}
+\begin{lstlisting}[style=prog]
+word(X,I,K) :- w(X), n(I), n(K), (I < K). length(I) :- n(I). rewrite(X,Ys) :- k(X), ks(Ys).
+ks([]). k(X) :- ks([X|Xs]). ks(Xs) :- ks([X|Xs]). k(s). n(0). fail :- k(X), w(X). (I < K) :-
+(I < J), (J < K). fail :- (I < I).
+\end{lstlisting}
+
+{\footnotesize\itshape Inferred}
+
+\begin{lstlisting}[style=same]
+  goal
+\end{lstlisting}
+\begin{lstlisting}[style=new]
++ phrase(X,Y,Z,Z) :- k(X), ks(Y)
+\end{lstlisting}
+\begin{lstlisting}[style=old]
+- phrase(X,Y,Z,Z) :- k(X), vs(Y)
+- phrase(X,Y,Z,I) :- k(X), n(I), n(Z), vs(Y)
+\end{lstlisting}
+
+{\footnotesize\itshape Dead rules}
+\begin{lstlisting}[style=same]
+  phrase(X0,X1,X2,X3) :- phrase(X0,[X4|X1],X2,X5), word(X4,X5,X3)
+\end{lstlisting}
+
+\subsection*{Right sides hold words only}
+
+{\footnotesize\itshape Input types and rules}
+\begin{lstlisting}[style=prog]
+word(X,I,K) :- w(X), n(I), n(K), (I < K). length(I) :- n(I). rewrite(X,Ys) :- k(X), ws(Ys).
+ws([]). w(X) :- ws([X|Xs]). ws(Xs) :- ws([X|Xs]). k(s). n(0). fail :- k(X), w(X). (I < K) :-
+(I < J), (J < K). fail :- (I < I).
+\end{lstlisting}
+
+{\footnotesize\itshape Inferred}
+
+\begin{lstlisting}[style=same]
+  goal
+\end{lstlisting}
+\begin{lstlisting}[style=new]
++ phrase(X,Y,Z,Z) :- k(X), ws(Y)
++ phrase(X,Y,Z,I) :- Z < I, k(X), n(I), n(Z), ws(Y)
+\end{lstlisting}
+\begin{lstlisting}[style=old]
+- phrase(X,Y,Z,Z) :- k(X), vs(Y)
+- phrase(X,Y,Z,I) :- k(X), n(I), n(Z), vs(Y)
+\end{lstlisting}
+
+{\footnotesize\itshape Dead rules}
+\begin{lstlisting}[style=same]
+  phrase(X0,X1,X2,X3) :- phrase(X0,[X4|X1],X2,X5), phrase(X4,[],X5,X3)
+\end{lstlisting}
+
+\subsection*{No empty right sides: a word, or two or more nonterminals}
+
+{\footnotesize\itshape Input types and rules}
+\begin{lstlisting}[style=prog]
+word(X,I,K) :- w(X), n(I), n(K), (I < K). length(I) :- n(I). rewrite(X,[Y]) :- k(X), w(Y).
+rewrite(X,[Y,Z|Ys]) :- k(X), k(Y), k(Z), ks(Ys). ks([]). k(X) :- ks([X|Xs]). ks(Xs) :-
+ks([X|Xs]). k(s). n(0). fail :- k(X), w(X). (I < K) :- (I < J), (J < K). fail :- (I < I).
+\end{lstlisting}
+
+{\footnotesize\itshape Inferred}
+
+\begin{lstlisting}[style=same]
+  goal
+\end{lstlisting}
+\begin{lstlisting}[style=new]
++ phrase(X,Y,Z,Z) :- k(X)
++ phrase(X,Y,Z,I) :- Z < I, k(X), n(I), n(Z)
+\end{lstlisting}
+\begin{lstlisting}[style=old]
+- phrase(X,Y,Z,Z) :- k(X), vs(Y)
+- phrase(X,Y,Z,I) :- k(X), n(I), n(Z), vs(Y)
+\end{lstlisting}
+
+At depth 3 this is sharper than dyna-pi, which has:
+\begin{lstlisting}[style=prog]
+  goal
+  phrase(X,[Y],Z,Z) :- k(X), w(Y)
+  phrase(X,[Y,Z|U],V,V) :- k(X), k(Y)
+  phrase(X,Y,Z,U) :- Z < U, k(X), n(Z), n(U)
+\end{lstlisting}
+
+\subsection*{Only empty right sides}
+
+{\footnotesize\itshape Input types and rules}
+\begin{lstlisting}[style=prog]
+word(X,I,K) :- w(X), n(I), n(K), (I < K). length(I) :- n(I). rewrite(X,[]) :- k(X). k(s).
+n(0). (I < K) :- (I < J), (J < K). fail :- (I < I).
+\end{lstlisting}
+
+{\footnotesize\itshape Inferred}
+
+\begin{lstlisting}[style=same]
+  goal
+\end{lstlisting}
+\begin{lstlisting}[style=new]
++ phrase(X,[],Y,Y) :- k(X)
+\end{lstlisting}
+\begin{lstlisting}[style=old]
+- phrase(X,Y,Z,Z) :- k(X), vs(Y)
+- phrase(X,Y,Z,I) :- k(X), n(I), n(Z), vs(Y)
+\end{lstlisting}
+
+{\footnotesize\itshape Dead rules}
+\begin{lstlisting}[style=same]
+  phrase(X0,X1,X2,X3) :- phrase(X0,[X4|X1],X2,X5), word(X4,X5,X3)
+  phrase(X0,X1,X2,X3) :- phrase(X0,[X4|X1],X2,X5), phrase(X4,[],X5,X3)
+\end{lstlisting}
+
+\subsection*{Right side is a list of type a then b; other cases of a and b not stated}
+
+{\footnotesize\itshape Input types and rules}
+\begin{lstlisting}[style=prog]
+word(X,I,K) :- w(X), n(I), n(K), (I < K). length(I) :- n(I). rewrite(X,Ys) :- k(X), a(Ys).
+p(X) :- a([X|Xs]). b(Xs) :- a([X|Xs]). b([]). k(X) :- p(X). k(s). n(0). fail :- k(X), w(X).
+(I < K) :- (I < J), (J < K). fail :- (I < I).
+\end{lstlisting}
+
+{\footnotesize\itshape Inferred}
+
+\begin{lstlisting}[style=same]
+  goal
+\end{lstlisting}
+\begin{lstlisting}[style=new]
++ phrase(X,Y,Z,Z) :- k(X)
++ phrase(X,Y,Z,I) :- Z < I, k(X), n(I), n(Z)
+\end{lstlisting}
+\begin{lstlisting}[style=old]
+- phrase(X,Y,Z,Z) :- k(X), vs(Y)
+- phrase(X,Y,Z,I) :- k(X), n(I), n(Z), vs(Y)
+\end{lstlisting}
+
+\subsection*{... and b([X|Xs]) stated to be impossible}
+
+{\footnotesize\itshape Input types and rules}
+\begin{lstlisting}[style=prog]
+word(X,I,K) :- w(X), n(I), n(K), (I < K). length(I) :- n(I). rewrite(X,Ys) :- k(X), a(Ys).
+p(X) :- a([X|Xs]). b(Xs) :- a([X|Xs]). b([]). k(X) :- p(X). k(s). n(0). fail :- k(X), w(X).
+(I < K) :- (I < J), (J < K). fail :- (I < I). fail :- b([X|Xs]).
+\end{lstlisting}
+
+{\footnotesize\itshape Inferred}
+
+\begin{lstlisting}[style=same]
+  goal
+\end{lstlisting}
+\begin{lstlisting}[style=new]
++ phrase(X,Y,Z,Z) :- a(Y), k(X)
++ phrase(X,Y,Z,Z) :- b(Y), k(X)
+\end{lstlisting}
+\begin{lstlisting}[style=old]
+- phrase(X,Y,Z,Z) :- k(X), vs(Y)
+- phrase(X,Y,Z,I) :- k(X), n(I), n(Z), vs(Y)
+\end{lstlisting}
+
+{\footnotesize\itshape Dead rules}
+\begin{lstlisting}[style=same]
+  phrase(X0,X1,X2,X3) :- phrase(X0,[X4|X1],X2,X5), word(X4,X5,X3)
+\end{lstlisting}
+
+Merging overlapping types would leave:
+\begin{lstlisting}[style=prog]
+  goal
+  phrase(X,Y,Z,Z) :- k(X)
+\end{lstlisting}
+
+\subsection*{... and a([]) too}
+
+{\footnotesize\itshape Input types and rules}
+\begin{lstlisting}[style=prog]
+word(X,I,K) :- w(X), n(I), n(K), (I < K). length(I) :- n(I). rewrite(X,Ys) :- k(X), a(Ys).
+p(X) :- a([X|Xs]). b(Xs) :- a([X|Xs]). b([]). k(X) :- p(X). k(s). n(0). fail :- k(X), w(X).
+(I < K) :- (I < J), (J < K). fail :- (I < I). fail :- b([X|Xs]). fail :- b([X|Xs]). fail :-
+a([]).
+\end{lstlisting}
+
+{\footnotesize\itshape Inferred}
+
+\begin{lstlisting}[style=new]
++ phrase(X,Y,Z,Z) :- a(Y), k(X)
+\end{lstlisting}
+\begin{lstlisting}[style=old]
+- goal
+- phrase(X,Y,Z,Z) :- k(X), vs(Y)
+- phrase(X,Y,Z,I) :- k(X), n(I), n(Z), vs(Y)
+\end{lstlisting}
+
+{\footnotesize\itshape Dead rules}
+\begin{lstlisting}[style=same]
+  phrase(X0,X1,X2,X3) :- phrase(X0,[X4|X1],X2,X5), word(X4,X5,X3)
+  phrase(X0,X1,X2,X3) :- phrase(X0,[X4|X1],X2,X5), phrase(X4,[],X5,X3)
+  goal :- phrase(s,[],0,X0), length(X0)
+\end{lstlisting}
+
+\textbf{The output is impossible.}
+
+\section{stolcke}
+
+\begin{lstlisting}[style=prog]
+phrase(X,RHS,I,I) += rewrite(X,RHS).
+phrase(X,RHS,I,K) += phrase(X,[W|RHS],I,J) * word(W,J,K).
+phrase(X,RHS,I,K) += phrase(X,[Y|RHS],I,J) * phrase(Y,[],J,K).
+alpha(s,RHS,0,0) += rewrite(s,RHS).
+alpha(X,RHS,J,J) += alpha(G480,[X|G481],G482,J) * rewrite(X,RHS).
+alpha(X,RHS,I,K) += alpha(X,[W|RHS],I,J) * word(W,J,K).
+alpha(X,RHS,I,K) += alpha(X,[Y|RHS],I,J) * phrase(Y,[],J,K).
+prefix(K) += alpha(G483,[W|G484],G485,J) * word(W,J,K).
+inputs: rewrite(_,_); word(_,_,_).
+outputs: prefix(_).
+\end{lstlisting}
+
+\subsection*{Base: right sides are lists of nonterminals and words, no order}
+
+{\footnotesize\itshape Input types and rules}
+\begin{lstlisting}[style=prog]
+word(X,I,K) :- w(X), n(I), n(K). rewrite(X,Ys) :- k(X), vs(Ys). vs([]). v(X) :- vs([X|Xs]).
+vs(Xs) :- vs([X|Xs]). v(X) :- k(X). v(X) :- w(X). k(s). n(0). fail :- k(X), w(X).
+\end{lstlisting}
+
+{\footnotesize\itshape Inferred}
+
+\begin{lstlisting}[style=same]
+alpha(X,Y,Z,I) :- k(X), n(I), n(Z), vs(Y)
+phrase(X,Y,Z,Z) :- k(X), vs(Y)
+phrase(X,Y,Z,I) :- k(X), n(I), n(Z), vs(Y)
+prefix(X) :- n(X)
+\end{lstlisting}
+
+Merging overlapping types would leave:
+\begin{lstlisting}[style=prog]
+  alpha(X,Y,Z,I) :- k(X), n(I), n(Z), vs(Y)
+  phrase(X,Y,Z,I) :- k(X), vs(Y)
+  prefix(X) :- n(X)
+\end{lstlisting}
+
+\subsection*{I $<$ K}
+
+{\footnotesize\itshape Input types and rules}
+\begin{lstlisting}[style=prog]
+word(X,I,K) :- w(X), n(I), n(K), (I < K). rewrite(X,Ys) :- k(X), vs(Ys). vs([]). v(X) :-
+vs([X|Xs]). vs(Xs) :- vs([X|Xs]). v(X) :- k(X). v(X) :- w(X). k(s). n(0). fail :- k(X),
+w(X). (I < K) :- (I < J), (J < K). fail :- (I < I).
+\end{lstlisting}
+
+{\footnotesize\itshape Inferred}
+
+\begin{lstlisting}[style=same]
+  phrase(X,Y,Z,Z) :- k(X), vs(Y)
+\end{lstlisting}
+\begin{lstlisting}[style=new]
++ alpha(X,Y,0,0) :- k(X), vs(Y)
++ alpha(X,Y,0,Z) :- 0 < Z, k(X), n(Z), vs(Y)
++ alpha(X,Y,Z,Z) :- 0 < Z, k(X), n(Z), vs(Y)
++ alpha(X,Y,Z,I) :- Z < I, 0 < Z, k(X), n(I), n(Z), vs(Y)
++ phrase(X,Y,Z,I) :- Z < I, k(X), n(I), n(Z), vs(Y)
++ prefix(X) :- 0 < X, n(X)
+\end{lstlisting}
+\begin{lstlisting}[style=old]
+- alpha(X,Y,Z,I) :- k(X), n(I), n(Z), vs(Y)
+- phrase(X,Y,Z,I) :- k(X), n(I), n(Z), vs(Y)
+- prefix(X) :- n(X)
+\end{lstlisting}
+
+\subsection*{Right sides hold nonterminals only, k and w disjoint}
+
+{\footnotesize\itshape Input types and rules}
+\begin{lstlisting}[style=prog]
+word(X,I,K) :- w(X), n(I), n(K), (I < K). rewrite(X,Ys) :- k(X), ks(Ys). ks([]). k(X) :-
+ks([X|Xs]). ks(Xs) :- ks([X|Xs]). k(s). n(0). fail :- k(X), w(X). (I < K) :- (I < J), (J <
+K). fail :- (I < I).
+\end{lstlisting}
+
+{\footnotesize\itshape Inferred}
+
+\begin{lstlisting}[style=new]
++ alpha(X,Y,0,0) :- k(X), ks(Y)
++ phrase(X,Y,Z,Z) :- k(X), ks(Y)
+\end{lstlisting}
+\begin{lstlisting}[style=old]
+- alpha(X,Y,Z,I) :- k(X), n(I), n(Z), vs(Y)
+- phrase(X,Y,Z,Z) :- k(X), vs(Y)
+- phrase(X,Y,Z,I) :- k(X), n(I), n(Z), vs(Y)
+- prefix(X) :- n(X)
+\end{lstlisting}
+
+{\footnotesize\itshape Dead rules}
+\begin{lstlisting}[style=same]
+  phrase(X0,X1,X2,X3) :- phrase(X0,[X4|X1],X2,X5), word(X4,X5,X3)
+  alpha(X0,X1,X2,X3) :- alpha(X0,[X4|X1],X2,X5), word(X4,X5,X3)
+  prefix(X0) :- alpha(X1,[X2|X3],X4,X5), word(X2,X5,X0)
+\end{lstlisting}
+
+\textbf{The output is impossible.}
+
+\subsection*{Right sides hold words only}
+
+{\footnotesize\itshape Input types and rules}
+\begin{lstlisting}[style=prog]
+word(X,I,K) :- w(X), n(I), n(K), (I < K). rewrite(X,Ys) :- k(X), ws(Ys). ws([]). w(X) :-
+ws([X|Xs]). ws(Xs) :- ws([X|Xs]). k(s). n(0). fail :- k(X), w(X). (I < K) :- (I < J), (J <
+K). fail :- (I < I).
+\end{lstlisting}
+
+{\footnotesize\itshape Inferred}
+
+\begin{lstlisting}[style=new]
++ alpha(s,X,0,0) :- ws(X)
++ alpha(s,X,0,Y) :- 0 < Y, n(Y), ws(X)
++ phrase(X,Y,Z,Z) :- k(X), ws(Y)
++ phrase(X,Y,Z,I) :- Z < I, k(X), n(I), n(Z), ws(Y)
++ prefix(X) :- 0 < X, n(X)
+\end{lstlisting}
+\begin{lstlisting}[style=old]
+- alpha(X,Y,Z,I) :- k(X), n(I), n(Z), vs(Y)
+- phrase(X,Y,Z,Z) :- k(X), vs(Y)
+- phrase(X,Y,Z,I) :- k(X), n(I), n(Z), vs(Y)
+- prefix(X) :- n(X)
+\end{lstlisting}
+
+{\footnotesize\itshape Dead rules}
+\begin{lstlisting}[style=same]
+  phrase(X0,X1,X2,X3) :- phrase(X0,[X4|X1],X2,X5), phrase(X4,[],X5,X3)
+  alpha(X0,X1,X2,X2) :- alpha(X3,[X0|X4],X5,X2), rewrite(X0,X1)
+  alpha(X0,X1,X2,X3) :- alpha(X0,[X4|X1],X2,X5), phrase(X4,[],X5,X3)
+\end{lstlisting}
+
+\subsection*{No empty right sides: a word, or two or more nonterminals}
+
+{\footnotesize\itshape Input types and rules}
+\begin{lstlisting}[style=prog]
+word(X,I,K) :- w(X), n(I), n(K), (I < K). rewrite(X,[Y]) :- k(X), w(Y). rewrite(X,[Y,Z|Ys])
+:- k(X), k(Y), k(Z), ks(Ys). ks([]). k(X) :- ks([X|Xs]). ks(Xs) :- ks([X|Xs]). k(s). n(0).
+fail :- k(X), w(X). (I < K) :- (I < J), (J < K). fail :- (I < I).
+\end{lstlisting}
+
+{\footnotesize\itshape Inferred}
+
+\begin{lstlisting}[style=new]
++ alpha(X,Y,0,0) :- k(X)
++ alpha(X,Y,0,Z) :- 0 < Z, k(X), n(Z)
++ alpha(X,Y,Z,Z) :- 0 < Z, k(X), n(Z)
++ alpha(X,Y,Z,I) :- Z < I, 0 < Z, k(X), n(I), n(Z)
++ phrase(X,Y,Z,Z) :- k(X)
++ phrase(X,Y,Z,I) :- Z < I, k(X), n(I), n(Z)
++ prefix(X) :- 0 < X, n(X)
+\end{lstlisting}
+\begin{lstlisting}[style=old]
+- alpha(X,Y,Z,I) :- k(X), n(I), n(Z), vs(Y)
+- phrase(X,Y,Z,Z) :- k(X), vs(Y)
+- phrase(X,Y,Z,I) :- k(X), n(I), n(Z), vs(Y)
+- prefix(X) :- n(X)
+\end{lstlisting}
+
+At depth 3 this is sharper than dyna-pi, which has:
+\begin{lstlisting}[style=prog]
+  alpha(X,[Y],0,0) :- k(X), w(Y)
+  alpha(X,[Y,Z|U],0,0) :- k(X), k(Y)
+  alpha(X,Y,0,Z) :- 0 < Z, k(X), n(Z)
+  alpha(X,[Y],Z,Z) :- 0 < Z, k(X), n(Z), w(Y)
+  alpha(X,[Y,Z|U],V,V) :- 0 < V, k(X), k(Y), n(V)
+  alpha(X,Y,Z,U) :- Z < U, 0 < Z, k(X), n(Z), n(U)
+  phrase(X,[Y],Z,Z) :- k(X), w(Y)
+  phrase(X,[Y,Z|U],V,V) :- k(X), k(Y)
+  phrase(X,Y,Z,U) :- Z < U, k(X), n(Z), n(U)
+  prefix(X) :- 0 < X, n(X)
+\end{lstlisting}
+
+\subsection*{Only empty right sides}
+
+{\footnotesize\itshape Input types and rules}
+\begin{lstlisting}[style=prog]
+word(X,I,K) :- w(X), n(I), n(K), (I < K). rewrite(X,[]) :- k(X). k(s). n(0). (I < K) :- (I <
+J), (J < K). fail :- (I < I).
+\end{lstlisting}
+
+{\footnotesize\itshape Inferred}
+
+\begin{lstlisting}[style=new]
++ alpha(s,[],0,0)
++ phrase(X,[],Y,Y) :- k(X)
+\end{lstlisting}
+\begin{lstlisting}[style=old]
+- alpha(X,Y,Z,I) :- k(X), n(I), n(Z), vs(Y)
+- phrase(X,Y,Z,Z) :- k(X), vs(Y)
+- phrase(X,Y,Z,I) :- k(X), n(I), n(Z), vs(Y)
+- prefix(X) :- n(X)
+\end{lstlisting}
+
+{\footnotesize\itshape Dead rules}
+\begin{lstlisting}[style=same]
+  phrase(X0,X1,X2,X3) :- phrase(X0,[X4|X1],X2,X5), word(X4,X5,X3)
+  phrase(X0,X1,X2,X3) :- phrase(X0,[X4|X1],X2,X5), phrase(X4,[],X5,X3)
+  alpha(X0,X1,X2,X2) :- alpha(X3,[X0|X4],X5,X2), rewrite(X0,X1)
+  alpha(X0,X1,X2,X3) :- alpha(X0,[X4|X1],X2,X5), word(X4,X5,X3)
+  alpha(X0,X1,X2,X3) :- alpha(X0,[X4|X1],X2,X5), phrase(X4,[],X5,X3)
+  prefix(X0) :- alpha(X1,[X2|X3],X4,X5), word(X2,X5,X0)
+\end{lstlisting}
+
+\textbf{The output is impossible.}
+
+\section{explicit-pda}
+
+\begin{lstlisting}[style=prog]
+pda(G2,G3) += (G2 = []) * (G3 = 0).
+pda(G5,K) += (G5 = [X|Rest]) * pda(Rest,J) * rewrite(X,Y) * word(Y,J,K).
+pda(G7,K) += (G7 = [X|Rest]) * (G10 = [Y|Rest]) * (G9 = [Z|G10]) * pda(G9,K) *
+      rewrite(X,Y,Z).
+goal += length(N) * (G14 = s) * (G15 = []) * (G13 = [G14|G15]) * pda(G13,N).
+inputs: rewrite(_,_); rewrite(_,_,_); word(_,_,_); length(_).
+outputs: goal.
+\end{lstlisting}
+
+\subsection*{Base: no order}
+
+{\footnotesize\itshape Input types and rules}
+\begin{lstlisting}[style=prog]
+word(X,I,K) :- w(X), n(I), n(K). length(I) :- n(I). rewrite(X,Y) :- k(X), w(Y).
+rewrite(X,Y,Z) :- k(X), k(Y), k(Z). ks([]). k(X) :- ks([X|Xs]). ks(Xs) :- ks([X|Xs]). k(s).
+n(0). fail :- k(X), w(X).
+\end{lstlisting}
+
+{\footnotesize\itshape Inferred}
+
+\begin{lstlisting}[style=same]
+goal
+pda(X,Y) :- ks(X), n(Y)
+\end{lstlisting}
+
+At depth 3 this is sharper than dyna-pi, which has:
+\begin{lstlisting}[style=prog]
+  goal
+  pda([],0)
+  pda([X|Y],Z) :- k(X), n(Z)
+\end{lstlisting}
+
+\subsection*{No type for stacks}
+
+{\footnotesize\itshape Input types and rules}
+\begin{lstlisting}[style=prog]
+word(X,I,K) :- w(X), n(I), n(K). length(I) :- n(I). rewrite(X,Y) :- k(X), w(Y).
+rewrite(X,Y,Z) :- k(X), k(Y), k(Z). k(s). n(0). fail :- k(X), w(X).
+\end{lstlisting}
+
+{\footnotesize\itshape Inferred}
+
+\begin{lstlisting}[style=same]
+  goal
+\end{lstlisting}
+\begin{lstlisting}[style=new]
++ pda(X,Y) :- n(Y)
+\end{lstlisting}
+\begin{lstlisting}[style=old]
+- pda(X,Y) :- ks(X), n(Y)
+\end{lstlisting}
+
+\subsection*{I $<$ K}
+
+{\footnotesize\itshape Input types and rules}
+\begin{lstlisting}[style=prog]
+word(X,I,K) :- w(X), n(I), n(K), (I < K). length(I) :- n(I). rewrite(X,Y) :- k(X), w(Y).
+rewrite(X,Y,Z) :- k(X), k(Y), k(Z). ks([]). k(X) :- ks([X|Xs]). ks(Xs) :- ks([X|Xs]). k(s).
+n(0). fail :- k(X), w(X). (I < K) :- (I < J), (J < K). fail :- (I < I).
+\end{lstlisting}
+
+{\footnotesize\itshape Inferred}
+
+\begin{lstlisting}[style=same]
+  goal
+\end{lstlisting}
+\begin{lstlisting}[style=new]
++ pda([],0)
++ pda(X,Y) :- 0 < Y, ks(X), n(Y)
+\end{lstlisting}
+\begin{lstlisting}[style=old]
+- pda(X,Y) :- ks(X), n(Y)
+\end{lstlisting}
+
+At depth 3 this is sharper than dyna-pi, which has:
+\begin{lstlisting}[style=prog]
+  goal
+  pda([],0)
+  pda([X|Y],Z) :- 0 < Z, k(X), n(Z)
+\end{lstlisting}
+
+\subsection*{Preterminals t apart from k; stack symbols g}
+
+{\footnotesize\itshape Input types and rules}
+\begin{lstlisting}[style=prog]
+word(X,I,K) :- w(X), n(I), n(K), (I < K). length(I) :- n(I). rewrite(X,Y) :- t(X), w(Y).
+rewrite(X,Y,Z) :- k(X), g(Y), g(Z). gs([]). g(X) :- gs([X|Xs]). gs(Xs) :- gs([X|Xs]). g(X)
+:- k(X). g(X) :- t(X). k(s). n(0). fail :- k(X), w(X). fail :- k(X), t(X). fail :- w(X),
+t(X). (I < K) :- (I < J), (J < K). fail :- (I < I).
+\end{lstlisting}
+
+{\footnotesize\itshape Inferred}
+
+\begin{lstlisting}[style=same]
+  goal
+\end{lstlisting}
+\begin{lstlisting}[style=new]
++ pda([],0)
++ pda(X,Y) :- 0 < Y, gs(X), n(Y)
+\end{lstlisting}
+\begin{lstlisting}[style=old]
+- pda(X,Y) :- ks(X), n(Y)
+\end{lstlisting}
+
+At depth 3 this is sharper than dyna-pi, which has:
+\begin{lstlisting}[style=prog]
+  goal
+  pda([],0)
+  pda([X],Y) :- 0 < Y, n(Y), t(X)
+  pda([X|Y],Z) :- 0 < Z, k(X), n(Z)
+  pda([X,Y|Z],U) :- 0 < U, n(U), t(X)
+\end{lstlisting}
+
+\subsection*{Left-branching: k $\to$ k t, k $\to$ t t}
+
+{\footnotesize\itshape Input types and rules}
+\begin{lstlisting}[style=prog]
+word(X,I,K) :- w(X), n(I), n(K), (I < K). length(I) :- n(I). rewrite(X,Y) :- t(X), w(Y).
+rewrite(X,Y,Z) :- k(X), k(Y), t(Z). rewrite(X,Y,Z) :- k(X), t(Y), t(Z). gs([]). g(X) :-
+gs([X|Xs]). gs(Xs) :- gs([X|Xs]). ts([]). t(X) :- ts([X|Xs]). ts(Xs) :- ts([X|Xs]). g(X) :-
+k(X). g(X) :- t(X). k(s). n(0). fail :- k(X), w(X). fail :- k(X), t(X). fail :- w(X), t(X).
+(I < K) :- (I < J), (J < K). fail :- (I < I).
+\end{lstlisting}
+
+{\footnotesize\itshape Inferred}
+
+\begin{lstlisting}[style=same]
+  goal
+\end{lstlisting}
+\begin{lstlisting}[style=new]
++ pda([],0)
++ pda(X,Y) :- 0 < Y, gs(X), n(Y)
+\end{lstlisting}
+\begin{lstlisting}[style=old]
+- pda(X,Y) :- ks(X), n(Y)
+\end{lstlisting}
+
+At depth 3 this is sharper than dyna-pi, which has:
+\begin{lstlisting}[style=prog]
+  goal
+  pda([],0)
+  pda([X],Y) :- 0 < Y, n(Y), t(X)
+  pda([X|Y],Z) :- 0 < Z, k(X), n(Z)
+  pda([X,Y|Z],U) :- 0 < U, n(U), t(X)
+\end{lstlisting}
+
+\section{path-list}
+
+\begin{lstlisting}[style=prog]
+beta([X,Y|Xs]) += edge(X,Y) * beta([Y|Xs]).
+beta([X]) += stop(X).
+goal += start(X) * beta([X|Xs]).
+inputs: start(_); edge(_,_); stop(_).
+outputs: goal.
+\end{lstlisting}
+
+\subsection*{Base: vertices v}
+
+{\footnotesize\itshape Input types and rules}
+\begin{lstlisting}[style=prog]
+start(X) :- v(X). stop(X) :- v(X). edge(X,Y) :- v(X), v(Y). vs([]). v(X) :- vs([X|Xs]).
+vs(Xs) :- vs([X|Xs]).
+\end{lstlisting}
+
+{\footnotesize\itshape Inferred}
+
+\begin{lstlisting}[style=same]
+beta(X) :- vs(X)
+goal
+\end{lstlisting}
+
+At depth 3 this is sharper than dyna-pi, which has:
+\begin{lstlisting}[style=prog]
+  beta([X]) :- v(X)
+  beta([X,Y|Z]) :- v(X)
+  goal
+\end{lstlisting}
+
+\subsection*{A type for non-empty lists}
+
+{\footnotesize\itshape Input types and rules}
+\begin{lstlisting}[style=prog]
+start(X) :- v(X). stop(X) :- v(X). edge(X,Y) :- v(X), v(Y). vs([]). v(X) :- vs([X|Xs]).
+vs(Xs) :- vs([X|Xs]). vs(X) :- nvs(X). v(X) :- nvs([X|Xs]). vs(Xs) :- nvs([X|Xs]). fail :-
+nvs([]).
+\end{lstlisting}
+
+{\footnotesize\itshape Inferred}
+
+\begin{lstlisting}[style=same]
+  goal
+\end{lstlisting}
+\begin{lstlisting}[style=new]
++ beta(X) :- nvs(X)
+\end{lstlisting}
+\begin{lstlisting}[style=old]
+- beta(X) :- vs(X)
+\end{lstlisting}
+
+At depth 3 this is sharper than dyna-pi, which has:
+\begin{lstlisting}[style=prog]
+  beta([X]) :- v(X)
+  beta([X,Y|Z]) :- v(X)
+  goal
+\end{lstlisting}
+
+\subsection*{No type for lists}
+
+{\footnotesize\itshape Input types and rules}
+\begin{lstlisting}[style=prog]
+start(X) :- v(X). stop(X) :- v(X). edge(X,Y) :- v(X), v(Y).
+\end{lstlisting}
+
+{\footnotesize\itshape Inferred}
+
+\begin{lstlisting}[style=same]
+  goal
+\end{lstlisting}
+\begin{lstlisting}[style=new]
++ beta(X)
+\end{lstlisting}
+\begin{lstlisting}[style=old]
+- beta(X) :- vs(X)
+\end{lstlisting}
+
+At depth 3 this is sharper than dyna-pi, which has:
+\begin{lstlisting}[style=prog]
+  beta([X]) :- v(X)
+  beta([X,Y|Z]) :- v(X)
+  goal
+\end{lstlisting}
+
+\subsection*{Bipartite: edges go from a to b and from b to a; stop in b}
+
+{\footnotesize\itshape Input types and rules}
+\begin{lstlisting}[style=prog]
+start(X) :- a(X). stop(X) :- b(X). edge(X,Y) :- a(X), b(Y). edge(X,Y) :- b(X), a(Y). a(X) :-
+as([X|Xs]). bs(Xs) :- as([X|Xs]). b(X) :- bs([X|Xs]). as(Xs) :- bs([X|Xs]). as([]). fail :-
+a(X), b(X).
+\end{lstlisting}
+
+{\footnotesize\itshape Inferred}
+
+\begin{lstlisting}[style=same]
+  goal
+\end{lstlisting}
+\begin{lstlisting}[style=new]
++ beta(X) :- as(X)
++ beta(X) :- bs(X)
+\end{lstlisting}
+\begin{lstlisting}[style=old]
+- beta(X) :- vs(X)
+\end{lstlisting}
+
+At depth 3 this is sharper than dyna-pi, which has:
+\begin{lstlisting}[style=prog]
+  beta([X]) :- b(X)
+  beta([X,Y|Z]) :- a(X)
+  beta([X,Y|Z]) :- b(X)
+  goal
+\end{lstlisting}
+
+Merging overlapping types would leave:
+\begin{lstlisting}[style=prog]
+  beta(X)
+  goal
+\end{lstlisting}
+
+\subsection*{... and as and bs stated to be disjoint}
+
+{\footnotesize\itshape Input types and rules}
+\begin{lstlisting}[style=prog]
+start(X) :- a(X). stop(X) :- b(X). edge(X,Y) :- a(X), b(Y). edge(X,Y) :- b(X), a(Y). a(X) :-
+as([X|Xs]). bs(Xs) :- as([X|Xs]). b(X) :- bs([X|Xs]). as(Xs) :- bs([X|Xs]). as([]). fail :-
+a(X), b(X). fail :- bs([]). fail :- as(X), bs(X).
+\end{lstlisting}
+
+{\footnotesize\itshape Inferred}
+
+\begin{lstlisting}[style=same]
+  goal
+\end{lstlisting}
+\begin{lstlisting}[style=new]
++ beta(X) :- as(X)
++ beta(X) :- bs(X)
+\end{lstlisting}
+\begin{lstlisting}[style=old]
+- beta(X) :- vs(X)
+\end{lstlisting}
+
+At depth 3 this is sharper than dyna-pi, which has:
+\begin{lstlisting}[style=prog]
+  beta([X]) :- b(X)
+  beta([X,Y|Z]) :- a(X)
+  beta([X,Y|Z]) :- b(X)
+  goal
+\end{lstlisting}
+
+\subsection*{Bipartite, and start in b, stop in a}
+
+{\footnotesize\itshape Input types and rules}
+\begin{lstlisting}[style=prog]
+start(X) :- b(X). stop(X) :- a(X). edge(X,Y) :- a(X), b(Y). edge(X,Y) :- b(X), a(Y). a(X) :-
+as([X|Xs]). bs(Xs) :- as([X|Xs]). b(X) :- bs([X|Xs]). as(Xs) :- bs([X|Xs]). bs([]). fail :-
+a(X), b(X).
+\end{lstlisting}
+
+{\footnotesize\itshape Inferred}
+
+\begin{lstlisting}[style=same]
+  goal
+\end{lstlisting}
+\begin{lstlisting}[style=new]
++ beta(X) :- as(X)
++ beta(X) :- bs(X)
+\end{lstlisting}
+\begin{lstlisting}[style=old]
+- beta(X) :- vs(X)
+\end{lstlisting}
+
+At depth 3 this is sharper than dyna-pi, which has:
+\begin{lstlisting}[style=prog]
+  beta([X]) :- a(X)
+  beta([X,Y|Z]) :- a(X)
+  beta([X,Y|Z]) :- b(X)
+  goal
+\end{lstlisting}
+
+Merging overlapping types would leave:
+\begin{lstlisting}[style=prog]
+  beta(X)
+  goal
+\end{lstlisting}
+
+\subsection*{Stop is unreachable: edges stay in a, stop in b}
+
+{\footnotesize\itshape Input types and rules}
+\begin{lstlisting}[style=prog]
+start(X) :- a(X). stop(X) :- b(X). edge(X,Y) :- a(X), a(Y). vs([]). v(X) :- vs([X|Xs]).
+vs(Xs) :- vs([X|Xs]). v(X) :- a(X). v(X) :- b(X). fail :- a(X), b(X).
+\end{lstlisting}
+
+{\footnotesize\itshape Inferred}
+
+\begin{lstlisting}[style=same]
+  beta(X) :- vs(X)
+  goal
+\end{lstlisting}
+
+\textbf{At depth 3 the output is seen to be impossible.} The shape of the list matters here.
+
+\begin{lstlisting}[style=same]
+  beta([X]) :- b(X)
+\end{lstlisting}
+
+\subsection*{Acyclic: edge(X,Y) has X $<$ Y}
+
+{\footnotesize\itshape Input types and rules}
+\begin{lstlisting}[style=prog]
+start(X) :- v(X). stop(X) :- v(X). edge(X,Y) :- v(X), v(Y), (X < Y). vs([]). v(X) :-
+vs([X|Xs]). vs(Xs) :- vs([X|Xs]). (I < K) :- (I < J), (J < K). fail :- (I < I).
+\end{lstlisting}
+
+{\footnotesize\itshape Inferred}
+
+\begin{lstlisting}[style=same]
+  beta(X) :- vs(X)
+  goal
+\end{lstlisting}
+
+At depth 3 this is sharper than dyna-pi, which has:
+\begin{lstlisting}[style=prog]
+  beta([X]) :- v(X)
+  beta([X,Y|Z]) :- v(X)
+  goal
+\end{lstlisting}
+
+\section{hmm-list}
+
+\begin{lstlisting}[style=prog]
+beta([X1|Xs],[Y1,Y2|Ys]) += beta(Xs,[Y2|Ys]) * emission(X1,Y1) * transition(Y1,Y2).
+beta([X1],[Y1]) += emission(X1,Y1) * stop(Y1).
+goal += input(Xs) * beta(Xs,Ys).
+inputs: emission(_,_); transition(_,_); stop(_); input(_).
+outputs: goal.
+\end{lstlisting}
+
+\subsection*{Base}
+
+{\footnotesize\itshape Input types and rules}
+\begin{lstlisting}[style=prog]
+emission(X,Y) :- w(X), t(Y). transition(X,Y) :- t(X), t(Y). stop(X) :- t(X). input(X) :-
+ws(X). ws([]). w(X) :- ws([X|Xs]). ws(Xs) :- ws([X|Xs]). ts([]). t(X) :- ts([X|Xs]). ts(Xs)
+:- ts([X|Xs]).
+\end{lstlisting}
+
+{\footnotesize\itshape Inferred}
+
+\begin{lstlisting}[style=same]
+beta(X,Y) :- ts(Y), ws(X)
+goal
+\end{lstlisting}
+
+At depth 3 this is sharper than dyna-pi, which has:
+\begin{lstlisting}[style=prog]
+  beta([X],[Y]) :- t(Y), w(X)
+  beta([X,Y|Z],[U,V|W]) :- t(U), w(X)
+  goal
+\end{lstlisting}
+
+\subsection*{Input is not known to be a list}
+
+{\footnotesize\itshape Input types and rules}
+\begin{lstlisting}[style=prog]
+emission(X,Y) :- w(X), t(Y). transition(X,Y) :- t(X), t(Y). stop(X) :- t(X). input(X) :-
+u(X). ws([]). w(X) :- ws([X|Xs]). ws(Xs) :- ws([X|Xs]). ts([]). t(X) :- ts([X|Xs]). ts(Xs)
+:- ts([X|Xs]).
+\end{lstlisting}
+
+{\footnotesize\itshape Inferred}
+
+\begin{lstlisting}[style=same]
+  beta(X,Y) :- ts(Y), ws(X)
+  goal
+\end{lstlisting}
+
+At depth 3 this is sharper than dyna-pi, which has:
+\begin{lstlisting}[style=prog]
+  beta([X],[Y]) :- t(Y), w(X)
+  beta([X,Y|Z],[U,V|W]) :- t(U), w(X)
+  goal
+\end{lstlisting}
+
+\subsection*{Input is the empty list}
+
+{\footnotesize\itshape Input types and rules}
+\begin{lstlisting}[style=prog]
+emission(X,Y) :- w(X), t(Y). transition(X,Y) :- t(X), t(Y). stop(X) :- t(X). input([]).
+ws([]). w(X) :- ws([X|Xs]). ws(Xs) :- ws([X|Xs]). ts([]). t(X) :- ts([X|Xs]). ts(Xs) :-
+ts([X|Xs]).
+\end{lstlisting}
+
+{\footnotesize\itshape Inferred}
+
+\begin{lstlisting}[style=same]
+  beta(X,Y) :- ts(Y), ws(X)
+  goal
+\end{lstlisting}
+
+\textbf{At depth 3 the output is seen to be impossible.} The shape of the list matters here.
+
+\begin{lstlisting}[style=same]
+  beta([X],[Y]) :- t(Y), w(X)
+  beta([X,Y|Z],[I,J|K]) :- t(I), t(J), ts(K), w(X), w(Y), ws(Z)
+\end{lstlisting}
+
+At depth 3 this is sharper than dyna-pi, which has:
+\begin{lstlisting}[style=prog]
+  beta([X],[Y]) :- t(Y), w(X)
+  beta([X,Y|Z],[U,V|W]) :- t(U), w(X)
+\end{lstlisting}
+
+\subsection*{Input is the empty list, and a type for non-empty lists}
+
+{\footnotesize\itshape Input types and rules}
+\begin{lstlisting}[style=prog]
+emission(X,Y) :- w(X), t(Y). transition(X,Y) :- t(X), t(Y). stop(X) :- t(X). input([]).
+ws([]). w(X) :- ws([X|Xs]). ws(Xs) :- ws([X|Xs]). ts([]). t(X) :- ts([X|Xs]). ts(Xs) :-
+ts([X|Xs]). ws(X) :- nws(X). w(X) :- nws([X|Xs]). ws(Xs) :- nws([X|Xs]). fail :- nws([]).
+ts(X) :- nts(X). t(X) :- nts([X|Xs]). ts(Xs) :- nts([X|Xs]). fail :- nts([]).
+\end{lstlisting}
+
+{\footnotesize\itshape Inferred}
+
+\begin{lstlisting}[style=new]
++ beta(X,Y) :- nts(Y), nws(X)
+\end{lstlisting}
+\begin{lstlisting}[style=old]
+- beta(X,Y) :- ts(Y), ws(X)
+- goal
+\end{lstlisting}
+
+{\footnotesize\itshape Dead rules}
+\begin{lstlisting}[style=same]
+  goal :- input(X0), beta(X0,X1)
+\end{lstlisting}
+
+\textbf{The output is impossible.}
+
+At depth 3 this is sharper than dyna-pi, which has:
+\begin{lstlisting}[style=prog]
+  beta([X],[Y]) :- t(Y), w(X)
+  beta([X,Y|Z],[U,V|W]) :- t(U), w(X)
+\end{lstlisting}
+
+\subsection*{Input has exactly two words}
+
+{\footnotesize\itshape Input types and rules}
+\begin{lstlisting}[style=prog]
+emission(X,Y) :- w(X), t(Y). transition(X,Y) :- t(X), t(Y). stop(X) :- t(X). input([X,Y]) :-
+w(X), w(Y). ws([]). w(X) :- ws([X|Xs]). ws(Xs) :- ws([X|Xs]). ts([]). t(X) :- ts([X|Xs]).
+ts(Xs) :- ts([X|Xs]).
+\end{lstlisting}
+
+{\footnotesize\itshape Inferred}
+
+\begin{lstlisting}[style=same]
+  beta(X,Y) :- ts(Y), ws(X)
+  goal
+\end{lstlisting}
+
+At depth 3 this is sharper than dyna-pi, which has:
+\begin{lstlisting}[style=prog]
+  beta([X],[Y]) :- t(Y), w(X)
+  beta([X,Y|Z],[U,V|W]) :- t(U), w(X)
+  goal
+\end{lstlisting}
+
+\subsection*{Words and tags are both lists of l}
+
+{\footnotesize\itshape Input types and rules}
+\begin{lstlisting}[style=prog]
+emission(X,Y) :- l(X), l(Y). transition(X,Y) :- l(X), l(Y). stop(X) :- l(X). input(X) :-
+ls(X). ls([]). l(X) :- ls([X|Xs]). ls(Xs) :- ls([X|Xs]).
+\end{lstlisting}
+
+{\footnotesize\itshape Inferred}
+
+\begin{lstlisting}[style=same]
+  goal
+\end{lstlisting}
+\begin{lstlisting}[style=new]
++ beta(X,Y) :- ls(X), ls(Y)
+\end{lstlisting}
+\begin{lstlisting}[style=old]
+- beta(X,Y) :- ts(Y), ws(X)
+\end{lstlisting}
+
+At depth 3 this is sharper than dyna-pi, which has:
+\begin{lstlisting}[style=prog]
+  beta([X],[Y]) :- l(X), l(Y)
+  beta([X,Y|Z],[U,V|W]) :- l(X), l(U)
+  goal
+\end{lstlisting}
+
+\section{kmp}
+
+\begin{lstlisting}[style=prog]
+try(I,P) += position(I) * pattern(P).
+try(J,Rest) += try(I,[W|Rest]) * word(W,I,J).
+match(I) += try(I,[]).
+goal += match(G438).
+inputs: position(_); pattern(_); word(_,_,_).
+outputs: goal.
+\end{lstlisting}
+
+\subsection*{Base}
+
+{\footnotesize\itshape Input types and rules}
+\begin{lstlisting}[style=prog]
+position(I) :- n(I). word(W,I,K) :- w(W), n(I), n(K). pattern(P) :- ws(P). ws([]). w(X) :-
+ws([X|Xs]). ws(Xs) :- ws([X|Xs]).
+\end{lstlisting}
+
+{\footnotesize\itshape Inferred}
+
+\begin{lstlisting}[style=same]
+goal
+match(X) :- n(X)
+try(X,Y) :- n(X), ws(Y)
+\end{lstlisting}
+
+\subsection*{Pattern symbols p disjoint from word symbols w}
+
+{\footnotesize\itshape Input types and rules}
+\begin{lstlisting}[style=prog]
+position(I) :- n(I). word(W,I,K) :- w(W), n(I), n(K). pattern(P) :- ps(P). ps([]). p(X) :-
+ps([X|Xs]). ps(Xs) :- ps([X|Xs]). fail :- p(X), w(X).
+\end{lstlisting}
+
+{\footnotesize\itshape Inferred}
+
+\begin{lstlisting}[style=same]
+  goal
+  match(X) :- n(X)
+\end{lstlisting}
+\begin{lstlisting}[style=new]
++ try(X,Y) :- n(X), ps(Y)
+\end{lstlisting}
+\begin{lstlisting}[style=old]
+- try(X,Y) :- n(X), ws(Y)
+\end{lstlisting}
+
+{\footnotesize\itshape Dead rules}
+\begin{lstlisting}[style=same]
+  try(X0,X1) :- try(X2,[X3|X1]), word(X3,X2,X0)
+\end{lstlisting}
+
+\subsection*{Same, but patterns are not empty}
+
+{\footnotesize\itshape Input types and rules}
+\begin{lstlisting}[style=prog]
+position(I) :- n(I). word(W,I,K) :- w(W), n(I), n(K). pattern([X|P]) :- p(X), ps(P). ps([]).
+p(X) :- ps([X|Xs]). ps(Xs) :- ps([X|Xs]). fail :- p(X), w(X).
+\end{lstlisting}
+
+{\footnotesize\itshape Inferred}
+
+\begin{lstlisting}[style=same]
+  goal
+  match(X) :- n(X)
+\end{lstlisting}
+\begin{lstlisting}[style=new]
++ try(X,Y) :- n(X), ps(Y)
+\end{lstlisting}
+\begin{lstlisting}[style=old]
+- try(X,Y) :- n(X), ws(Y)
+\end{lstlisting}
+
+{\footnotesize\itshape Dead rules}
+\begin{lstlisting}[style=same]
+  try(X0,X1) :- try(X2,[X3|X1]), word(X3,X2,X0)
+\end{lstlisting}
+
+\textbf{At depth 3 the output is seen to be impossible.} The shape of the list matters here.
+
+\begin{lstlisting}[style=same]
+  try(X,[Y|Z]) :- n(X), p(Y), ps(Z)
+\end{lstlisting}
+
+\subsection*{... and a type for non-empty lists}
+
+{\footnotesize\itshape Input types and rules}
+\begin{lstlisting}[style=prog]
+position(I) :- n(I). word(W,I,K) :- w(W), n(I), n(K). pattern([X|P]) :- p(X), ps(P). ps([]).
+p(X) :- ps([X|Xs]). ps(Xs) :- ps([X|Xs]). fail :- p(X), w(X). ps(X) :- nps(X). p(X) :-
+nps([X|Xs]). ps(Xs) :- nps([X|Xs]). fail :- nps([]).
+\end{lstlisting}
+
+{\footnotesize\itshape Inferred}
+
+\begin{lstlisting}[style=new]
++ try(X,Y) :- n(X), nps(Y)
+\end{lstlisting}
+\begin{lstlisting}[style=old]
+- goal
+- match(X) :- n(X)
+- try(X,Y) :- n(X), ws(Y)
+\end{lstlisting}
+
+{\footnotesize\itshape Dead rules}
+\begin{lstlisting}[style=same]
+  try(X0,X1) :- try(X2,[X3|X1]), word(X3,X2,X0)
+  match(X0) :- try(X0,[])
+  goal :- match(X0)
+\end{lstlisting}
+
+\textbf{The output is impossible.}
+
+\subsection*{Patterns are not empty}
+
+{\footnotesize\itshape Input types and rules}
+\begin{lstlisting}[style=prog]
+position(I) :- n(I). word(W,I,K) :- w(W), n(I), n(K). pattern([X|P]) :- w(X), ws(P). ws([]).
+w(X) :- ws([X|Xs]). ws(Xs) :- ws([X|Xs]).
+\end{lstlisting}
+
+{\footnotesize\itshape Inferred}
+
+\begin{lstlisting}[style=same]
+  goal
+  match(X) :- n(X)
+  try(X,Y) :- n(X), ws(Y)
+\end{lstlisting}
+
+\subsection*{All matches start at 0, I $<$ K}
+
+{\footnotesize\itshape Input types and rules}
+\begin{lstlisting}[style=prog]
+position(0). word(W,I,K) :- w(W), n(I), n(K), (I < K). pattern(P) :- ws(P). ws([]). w(X) :-
+ws([X|Xs]). ws(Xs) :- ws([X|Xs]). n(0). (I < K) :- (I < J), (J < K). fail :- (I < I).
+\end{lstlisting}
+
+{\footnotesize\itshape Inferred}
+
+\begin{lstlisting}[style=same]
+  goal
+\end{lstlisting}
+\begin{lstlisting}[style=new]
++ match(0)
++ match(X) :- 0 < X, n(X)
++ try(0,X) :- ws(X)
++ try(X,Y) :- 0 < X, n(X), ws(Y)
+\end{lstlisting}
+\begin{lstlisting}[style=old]
+- match(X) :- n(X)
+- try(X,Y) :- n(X), ws(Y)
+\end{lstlisting}
+
+\section{aho-corasick}
+
+\begin{lstlisting}[style=prog]
+try(I,P) += position(I) * pattern(P).
+try(J,Rest) += try(I,[W|Rest]) * word(W,I,J).
+match(I,P) += try(I,[]) * pattern(P).
+goal += match(G444,G445).
+inputs: position(_); pattern(_); word(_,_,_).
+outputs: goal.
+\end{lstlisting}
+
+\subsection*{Base}
+
+{\footnotesize\itshape Input types and rules}
+\begin{lstlisting}[style=prog]
+position(I) :- n(I). word(W,I,K) :- w(W), n(I), n(K). pattern(P) :- ws(P). ws([]). w(X) :-
+ws([X|Xs]). ws(Xs) :- ws([X|Xs]).
+\end{lstlisting}
+
+{\footnotesize\itshape Inferred}
+
+\begin{lstlisting}[style=same]
+goal
+match(X,Y) :- n(X), ws(Y)
+try(X,Y) :- n(X), ws(Y)
+\end{lstlisting}
+
+\subsection*{Pattern symbols p disjoint from word symbols w}
+
+{\footnotesize\itshape Input types and rules}
+\begin{lstlisting}[style=prog]
+position(I) :- n(I). word(W,I,K) :- w(W), n(I), n(K). pattern(P) :- ps(P). ps([]). p(X) :-
+ps([X|Xs]). ps(Xs) :- ps([X|Xs]). fail :- p(X), w(X).
+\end{lstlisting}
+
+{\footnotesize\itshape Inferred}
+
+\begin{lstlisting}[style=same]
+  goal
+\end{lstlisting}
+\begin{lstlisting}[style=new]
++ match(X,Y) :- n(X), ps(Y)
++ try(X,Y) :- n(X), ps(Y)
+\end{lstlisting}
+\begin{lstlisting}[style=old]
+- match(X,Y) :- n(X), ws(Y)
+- try(X,Y) :- n(X), ws(Y)
+\end{lstlisting}
+
+{\footnotesize\itshape Dead rules}
+\begin{lstlisting}[style=same]
+  try(X0,X1) :- try(X2,[X3|X1]), word(X3,X2,X0)
+\end{lstlisting}
+
+\subsection*{Same, but patterns are not empty}
+
+{\footnotesize\itshape Input types and rules}
+\begin{lstlisting}[style=prog]
+position(I) :- n(I). word(W,I,K) :- w(W), n(I), n(K). pattern([X|P]) :- p(X), ps(P). ps([]).
+p(X) :- ps([X|Xs]). ps(Xs) :- ps([X|Xs]). fail :- p(X), w(X).
+\end{lstlisting}
+
+{\footnotesize\itshape Inferred}
+
+\begin{lstlisting}[style=same]
+  goal
+\end{lstlisting}
+\begin{lstlisting}[style=new]
++ match(X,Y) :- n(X), ps(Y)
++ try(X,Y) :- n(X), ps(Y)
+\end{lstlisting}
+\begin{lstlisting}[style=old]
+- match(X,Y) :- n(X), ws(Y)
+- try(X,Y) :- n(X), ws(Y)
+\end{lstlisting}
+
+{\footnotesize\itshape Dead rules}
+\begin{lstlisting}[style=same]
+  try(X0,X1) :- try(X2,[X3|X1]), word(X3,X2,X0)
+\end{lstlisting}
+
+\textbf{At depth 3 the output is seen to be impossible.} The shape of the list matters here.
+
+\begin{lstlisting}[style=same]
+  try(X,[Y|Z]) :- n(X), p(Y), ps(Z)
+\end{lstlisting}
+
+\subsection*{Patterns are not empty}
+
+{\footnotesize\itshape Input types and rules}
+\begin{lstlisting}[style=prog]
+position(I) :- n(I). word(W,I,K) :- w(W), n(I), n(K). pattern([X|P]) :- w(X), ws(P). ws([]).
+w(X) :- ws([X|Xs]). ws(Xs) :- ws([X|Xs]).
+\end{lstlisting}
+
+{\footnotesize\itshape Inferred}
+
+\begin{lstlisting}[style=same]
+  goal
+  match(X,Y) :- n(X), ws(Y)
+  try(X,Y) :- n(X), ws(Y)
+\end{lstlisting}
+
+\section{even-odd-peano}
+
+\begin{lstlisting}[style=prog]
+goal += evenodd(X).
+evenodd(X) += even(X) * odd(X).
+odd(X) += even(s(X)).
+even(0).
+even(s(s(X))) += even(X).
+outputs: goal.
+\end{lstlisting}
+
+\subsection*{Base: Peano numbers}
+
+{\footnotesize\itshape Input types and rules}
+\begin{lstlisting}[style=prog]
+nat(0). nat(X) :- nat(s(X)).
+\end{lstlisting}
+
+{\footnotesize\itshape Inferred}
+
+\begin{lstlisting}[style=same]
+even(X) :- nat(X)
+evenodd(X) :- nat(s(X))
+goal
+odd(X) :- nat(s(X))
+\end{lstlisting}
+
+At depth 3 this is sharper than dyna-pi, which has:
+\begin{lstlisting}[style=prog]
+  even(0)
+  even(s(s(X)))
+  evenodd(s(s(X)))
+  goal
+  odd(s(X))
+\end{lstlisting}
+
+\subsection*{Parity types: ev(0), ev(s(X)) $\Leftrightarrow$ od(X), od(s(X)) $\Leftrightarrow$ ev(X), disjoint}
+
+{\footnotesize\itshape Input types and rules}
+\begin{lstlisting}[style=prog]
+ev(0). od(X) :- ev(s(X)). ev(X) :- od(s(X)). fail :- ev(X), od(X).
+\end{lstlisting}
+
+{\footnotesize\itshape Inferred}
+
+\begin{lstlisting}[style=new]
++ even(X) :- ev(X)
++ odd(X) :- ev(s(X))
+\end{lstlisting}
+\begin{lstlisting}[style=old]
+- even(X) :- nat(X)
+- evenodd(X) :- nat(s(X))
+- goal
+- odd(X) :- nat(s(X))
+\end{lstlisting}
+
+{\footnotesize\itshape Dead rules}
+\begin{lstlisting}[style=same]
+  goal :- evenodd(X0)
+  evenodd(X0) :- even(X0), odd(X0)
+\end{lstlisting}
+
+\textbf{The output is impossible.}
+
+At depth 3 this is sharper than dyna-pi, which has:
+\begin{lstlisting}[style=prog]
+  even(0)
+  even(s(s(X)))
+  evenodd(s(s(X)))
+  goal
+  odd(s(X))
+\end{lstlisting}
+
+\subsection*{Parity types, not declared disjoint}
+
+{\footnotesize\itshape Input types and rules}
+\begin{lstlisting}[style=prog]
+ev(0). od(X) :- ev(s(X)). ev(X) :- od(s(X)).
+\end{lstlisting}
+
+{\footnotesize\itshape Inferred}
+
+\begin{lstlisting}[style=same]
+  goal
+\end{lstlisting}
+\begin{lstlisting}[style=new]
++ even(X) :- ev(X)
++ evenodd(X) :- od(X), od(s(X))
++ odd(X) :- ev(s(X))
+\end{lstlisting}
+\begin{lstlisting}[style=old]
+- even(X) :- nat(X)
+- evenodd(X) :- nat(s(X))
+- odd(X) :- nat(s(X))
+\end{lstlisting}
+
+At depth 3 this is sharper than dyna-pi, which has:
+\begin{lstlisting}[style=prog]
+  even(0)
+  even(s(s(X)))
+  evenodd(s(s(X)))
+  goal
+  odd(s(X))
+\end{lstlisting}
+
+\section{even-odd-shifted}
+
+\begin{lstlisting}[style=prog]
+goal += strange(X).
+strange(X) += even(X) * even(s(X)).
+even(0).
+even(s(s(X))) += even(X).
+outputs: goal.
+\end{lstlisting}
+
+\subsection*{Base: Peano numbers}
+
+{\footnotesize\itshape Input types and rules}
+\begin{lstlisting}[style=prog]
+nat(0). nat(X) :- nat(s(X)).
+\end{lstlisting}
+
+{\footnotesize\itshape Inferred}
+
+\begin{lstlisting}[style=same]
+even(X) :- nat(X)
+goal
+strange(X) :- nat(s(X))
+\end{lstlisting}
+
+At depth 3 this is sharper than dyna-pi, which has:
+\begin{lstlisting}[style=prog]
+  even(0)
+  even(s(s(X)))
+  goal
+  strange(s(s(X)))
+\end{lstlisting}
+
+\subsection*{Parity types: ev(0), ev(s(X)) $\Leftrightarrow$ od(X), od(s(X)) $\Leftrightarrow$ ev(X), disjoint}
+
+{\footnotesize\itshape Input types and rules}
+\begin{lstlisting}[style=prog]
+ev(0). od(X) :- ev(s(X)). ev(X) :- od(s(X)). fail :- ev(X), od(X).
+\end{lstlisting}
+
+{\footnotesize\itshape Inferred}
+
+\begin{lstlisting}[style=new]
++ even(X) :- ev(X)
+\end{lstlisting}
+\begin{lstlisting}[style=old]
+- even(X) :- nat(X)
+- goal
+- strange(X) :- nat(s(X))
+\end{lstlisting}
+
+{\footnotesize\itshape Dead rules}
+\begin{lstlisting}[style=same]
+  goal :- strange(X0)
+  strange(X0) :- even(X0), even(s(X0))
+\end{lstlisting}
+
+\textbf{The output is impossible.}
+
+At depth 3 this is sharper than dyna-pi, which has:
+\begin{lstlisting}[style=prog]
+  even(0)
+  even(s(s(X)))
+  goal
+  strange(s(s(X)))
+\end{lstlisting}
+
+\subsection*{Parity types, not declared disjoint}
+
+{\footnotesize\itshape Input types and rules}
+\begin{lstlisting}[style=prog]
+ev(0). od(X) :- ev(s(X)). ev(X) :- od(s(X)).
+\end{lstlisting}
+
+{\footnotesize\itshape Inferred}
+
+\begin{lstlisting}[style=same]
+  goal
+\end{lstlisting}
+\begin{lstlisting}[style=new]
++ even(X) :- ev(X)
++ strange(X) :- od(X), od(s(X))
+\end{lstlisting}
+\begin{lstlisting}[style=old]
+- even(X) :- nat(X)
+- strange(X) :- nat(s(X))
+\end{lstlisting}
+
+At depth 3 this is sharper than dyna-pi, which has:
+\begin{lstlisting}[style=prog]
+  even(0)
+  even(s(s(X)))
+  goal
+  strange(s(s(X)))
+\end{lstlisting}
+
+\section{binomial-explicit}
+
+\begin{lstlisting}[style=prog]
+choose(Xs,z,[]).
+choose([X|Xs],s(K),[X|Ys]) += p(X) * choose(Xs,K,Ys).
+choose([X|Xs],s(K),Ys) += choose(Xs,s(K),Ys).
+goal(K) += input(Xs) * choose(Xs,K,Ys).
+inputs: p(X); input(Xs).
+outputs: goal(K).
+\end{lstlisting}
+
+\subsection*{Base}
+
+{\footnotesize\itshape Input types and rules}
+\begin{lstlisting}[style=prog]
+p(X) :- a(X). input(X) :- as(X). as([]). a(X) :- as([X|Xs]). as(Xs) :- as([X|Xs]). nat(z).
+nat(X) :- nat(s(X)).
+\end{lstlisting}
+
+{\footnotesize\itshape Inferred}
+
+\begin{lstlisting}[style=same]
+choose(X,Y,Z) :- as(Z), nat(Y)
+goal(X) :- nat(X)
+\end{lstlisting}
+
+At depth 3 this is sharper than dyna-pi, which has:
+\begin{lstlisting}[style=prog]
+  choose(X,z,[])
+  choose([X|Y],s(z),[X]) :- a(X)
+  choose([X,Y|Z],s(z),[U]) :- a(U)
+  choose([X,Y|Z],s(s(U)),[X,V|W]) :- a(X)
+  choose([X,Y|Z],s(s(U)),[V,W|A]) :- a(V)
+  goal(z)
+  goal(s(z))
+  goal(s(s(X)))
+\end{lstlisting}
+
+\subsection*{No type for lists or numbers}
+
+{\footnotesize\itshape Input types and rules}
+\begin{lstlisting}[style=prog]
+p(X) :- a(X). input(X) :- as(X).
+\end{lstlisting}
+
+{\footnotesize\itshape Inferred}
+
+\begin{lstlisting}[style=new]
++ choose(X,Y,Z)
++ goal(X)
+\end{lstlisting}
+\begin{lstlisting}[style=old]
+- choose(X,Y,Z) :- as(Z), nat(Y)
+- goal(X) :- nat(X)
+\end{lstlisting}
+
+At depth 3 this is sharper than dyna-pi, which has:
+\begin{lstlisting}[style=prog]
+  choose(X,z,[])
+  choose([X|Y],s(z),[X]) :- a(X)
+  choose([X,Y|Z],s(z),[U]) :- a(U)
+  choose([X,Y|Z],s(s(U)),[X,V|W]) :- a(X)
+  choose([X,Y|Z],s(s(U)),[V,W|A]) :- a(V)
+  goal(z)
+  goal(s(z))
+  goal(s(s(X)))
+\end{lstlisting}
+
+\subsection*{Weights p only for a subset q of the elements}
+
+{\footnotesize\itshape Input types and rules}
+\begin{lstlisting}[style=prog]
+p(X) :- q(X). input(X) :- as(X). as([]). a(X) :- as([X|Xs]). as(Xs) :- as([X|Xs]). qs([]).
+q(X) :- qs([X|Xs]). qs(Xs) :- qs([X|Xs]). a(X) :- q(X). nat(z). nat(X) :- nat(s(X)).
+\end{lstlisting}
+
+{\footnotesize\itshape Inferred}
+
+\begin{lstlisting}[style=same]
+  goal(X) :- nat(X)
+\end{lstlisting}
+\begin{lstlisting}[style=new]
++ choose(X,Y,Z) :- as(Z), nat(Y), qs(Z)
+\end{lstlisting}
+\begin{lstlisting}[style=old]
+- choose(X,Y,Z) :- as(Z), nat(Y)
+\end{lstlisting}
+
+At depth 3 this is sharper than dyna-pi, which has:
+\begin{lstlisting}[style=prog]
+  choose(X,z,[])
+  choose([X|Y],s(z),[X]) :- q(X)
+  choose([X,Y|Z],s(z),[U]) :- q(U)
+  choose([X,Y|Z],s(s(U)),[X,V|W]) :- q(X)
+  choose([X,Y|Z],s(s(U)),[V,W|A]) :- q(V)
+  goal(z)
+  goal(s(z))
+  goal(s(s(X)))
+\end{lstlisting}
+
+\section{dop}
+
+\begin{lstlisting}[style=prog]
+phrase(X,leaf(X,W),I,K) += pre(X,W) * word(W,I,K).
+phrase(X,node(X,T1,T2),I,K) += phrase(Y,T1,I,J) * phrase(Z,T2,J,K) * binary(X,Y,Z).
+goal += phrase(s,T,0,N) * length(N) * frag_weight(T).
+inputs: pre(_,_); binary(_,_,_); word(_,_,_); length(_); frag_weight(_).
+outputs: goal.
+\end{lstlisting}
+
+\subsection*{Base}
+
+{\footnotesize\itshape Input types and rules}
+\begin{lstlisting}[style=prog]
+pre(X,W) :- k(X), w(W). binary(X,Y,Z) :- k(X), k(Y), k(Z). length(I) :- n(I). word(X,I,K) :-
+w(X), n(I), n(K), (I < K). frag_weight(T) :- tr(T). k(X) :- tr(leaf(X,W)). w(W) :-
+tr(leaf(X,W)). k(X) :- tr(node(X,A,B)). tr(A) :- tr(node(X,A,B)). tr(B) :- tr(node(X,A,B)).
+k(s). n(0). (I < K) :- (I < J), (J < K). fail :- (I < I).
+\end{lstlisting}
+
+{\footnotesize\itshape Inferred}
+
+\begin{lstlisting}[style=same]
+goal
+phrase(X,Y,Z,I) :- Z < I, k(X), n(I), n(Z), tr(Y)
+\end{lstlisting}
+
+At depth 3 this is sharper than dyna-pi, which has:
+\begin{lstlisting}[style=prog]
+  goal
+  phrase(X,leaf(X,Y),Z,U) :- Z < U, k(X), n(Z), n(U), w(Y)
+  phrase(X,node(X,leaf(Y,Z),leaf(U,V)),W,A) :- W < A, k(X), n(W), n(A)
+  phrase(X,node(X,leaf(Y,Z),node(U,V,W)),A,B) :- A < B, k(X), n(A), n(B)
+  phrase(X,node(X,node(Y,Z,U),leaf(V,W)),A,B) :- A < B, k(X), n(A), n(B)
+  phrase(X,node(X,node(Y,Z,U),node(V,W,A)),B,C) :- B < C, k(X), n(B), n(C)
+\end{lstlisting}
+
+\subsection*{No type for trees}
+
+{\footnotesize\itshape Input types and rules}
+\begin{lstlisting}[style=prog]
+pre(X,W) :- k(X), w(W). binary(X,Y,Z) :- k(X), k(Y), k(Z). length(I) :- n(I). word(X,I,K) :-
+w(X), n(I), n(K), (I < K). frag_weight(T) :- u(T). k(s). n(0). (I < K) :- (I < J), (J < K).
+fail :- (I < I).
+\end{lstlisting}
+
+{\footnotesize\itshape Inferred}
+
+\begin{lstlisting}[style=same]
+  goal
+\end{lstlisting}
+\begin{lstlisting}[style=new]
++ phrase(X,Y,Z,I) :- Z < I, k(X), n(I), n(Z)
+\end{lstlisting}
+\begin{lstlisting}[style=old]
+- phrase(X,Y,Z,I) :- Z < I, k(X), n(I), n(Z), tr(Y)
+\end{lstlisting}
+
+At depth 3 this is sharper than dyna-pi, which has:
+\begin{lstlisting}[style=prog]
+  goal
+  phrase(X,leaf(X,Y),Z,U) :- Z < U, k(X), n(Z), n(U), w(Y)
+  phrase(X,node(X,leaf(Y,Z),leaf(U,V)),W,A) :- W < A, k(X), n(W), n(A)
+  phrase(X,node(X,leaf(Y,Z),node(U,V,W)),A,B) :- A < B, k(X), n(A), n(B)
+  phrase(X,node(X,node(Y,Z,U),leaf(V,W)),A,B) :- A < B, k(X), n(A), n(B)
+  phrase(X,node(X,node(Y,Z,U),node(V,W,A)),B,C) :- B < C, k(X), n(B), n(C)
+\end{lstlisting}
+
+\subsection*{Right-branching: left child is always a leaf}
+
+{\footnotesize\itshape Input types and rules}
+\begin{lstlisting}[style=prog]
+pre(X,W) :- t(X), w(W). binary(X,Y,Z) :- k(X), t(Y), k(Z). binary(X,Y,Z) :- k(X), t(Y),
+t(Z). length(I) :- n(I). word(X,I,K) :- w(X), n(I), n(K), (I < K). frag_weight(T) :- rt(T).
+t(X) :- lf(leaf(X,W)). w(W) :- lf(leaf(X,W)). t(X) :- rt(leaf(X,W)). w(W) :- rt(leaf(X,W)).
+k(X) :- rt(node(X,A,B)). lf(A) :- rt(node(X,A,B)). rt(B) :- rt(node(X,A,B)). k(s). n(0).
+fail :- k(X), t(X). (I < K) :- (I < J), (J < K). fail :- (I < I).
+\end{lstlisting}
+
+{\footnotesize\itshape Inferred}
+
+\begin{lstlisting}[style=same]
+  goal
+\end{lstlisting}
+\begin{lstlisting}[style=new]
++ phrase(X,Y,Z,I) :- Z < I, k(X), n(I), n(Z), rt(Y)
++ phrase(X,Y,Z,I) :- Z < I, lf(Y), n(I), n(Z), rt(Y), t(X)
+\end{lstlisting}
+\begin{lstlisting}[style=old]
+- phrase(X,Y,Z,I) :- Z < I, k(X), n(I), n(Z), tr(Y)
+\end{lstlisting}
+
+At depth 3 this is sharper than dyna-pi, which has:
+\begin{lstlisting}[style=prog]
+  goal
+  phrase(X,leaf(X,Y),Z,U) :- Z < U, n(Z), n(U), t(X), w(Y)
+  phrase(X,node(X,leaf(Y,Z),leaf(U,V)),W,A) :- W < A, k(X), n(W), n(A)
+  phrase(X,node(X,leaf(Y,Z),node(U,V,W)),A,B) :- A < B, k(X), n(A), n(B)
+\end{lstlisting}
+
+\section{edit}
+
+\begin{lstlisting}[style=prog]
+align(0,0).
+align(J,J') += align(I,I') * word(W,I,J) * word'(W',I',J') * score(W,W').
+align(I,J') += align(I,I') * word'(W',I',J') * score(eps,W').
+align(J,I') += align(I,I') * word(W,I,J) * score(W,eps).
+goal += align(N,N') * length(N) * length'(N').
+inputs: word(_,_,_); word'(_,_,_); score(_,_); length(_); length'(_).
+outputs: goal.
+\end{lstlisting}
+
+\subsection*{Base: both strings share positions n}
+
+{\footnotesize\itshape Input types and rules}
+\begin{lstlisting}[style=prog]
+word(W,I,K) :- w(W), n(I), n(K). word'(W,I,K) :- x(W), n(I), n(K). length(I) :- n(I).
+length'(I) :- n(I). score(X,Y) :- w(X), x(Y). score(eps,Y) :- x(Y). score(X,eps) :- w(X). n(0).
+\end{lstlisting}
+
+{\footnotesize\itshape Inferred}
+
+\begin{lstlisting}[style=same]
+align(X,Y) :- n(X), n(Y)
+goal
+\end{lstlisting}
+
+\subsection*{Separate positions n and m}
+
+{\footnotesize\itshape Input types and rules}
+\begin{lstlisting}[style=prog]
+word(W,I,K) :- w(W), n(I), n(K). word'(W,I,K) :- x(W), m(I), m(K). length(I) :- n(I).
+length'(I) :- m(I). score(X,Y) :- w(X), x(Y). score(eps,Y) :- x(Y). score(X,eps) :- w(X). n(0).
+m(0).
+\end{lstlisting}
+
+{\footnotesize\itshape Inferred}
+
+\begin{lstlisting}[style=same]
+  goal
+\end{lstlisting}
+\begin{lstlisting}[style=new]
++ align(X,Y) :- m(Y), n(X)
+\end{lstlisting}
+\begin{lstlisting}[style=old]
+- align(X,Y) :- n(X), n(Y)
+\end{lstlisting}
+
+\subsection*{Separate, I $<$ K in both}
+
+{\footnotesize\itshape Input types and rules}
+\begin{lstlisting}[style=prog]
+word(W,I,K) :- w(W), n(I), n(K), (I < K). word'(W,I,K) :- x(W), m(I), m(K), (I < K).
+length(I) :- n(I). length'(I) :- m(I). score(X,Y) :- w(X), x(Y). score(eps,Y) :- x(Y).
+score(X,eps) :- w(X). n(0). m(0). (I < K) :- (I < J), (J < K). fail :- (I < I).
+\end{lstlisting}
+
+{\footnotesize\itshape Inferred}
+
+\begin{lstlisting}[style=same]
+  goal
+\end{lstlisting}
+\begin{lstlisting}[style=new]
++ align(0,0)
++ align(0,X) :- 0 < X, m(X)
++ align(X,0) :- 0 < X, n(X)
++ align(X,Y) :- 0 < X, 0 < Y, m(Y), n(X)
+\end{lstlisting}
+\begin{lstlisting}[style=old]
+- align(X,Y) :- n(X), n(Y)
+\end{lstlisting}
+
+\subsection*{No insertions}
+
+{\footnotesize\itshape Input types and rules}
+\begin{lstlisting}[style=prog]
+word(W,I,K) :- w(W), n(I), n(K), (I < K). word'(W,I,K) :- x(W), m(I), m(K), (I < K).
+length(I) :- n(I). length'(I) :- m(I). score(X,Y) :- w(X), x(Y). score(X,eps) :- w(X). n(0).
+m(0). fail :- w(eps). fail :- x(eps). (I < K) :- (I < J), (J < K). fail :- (I < I).
+\end{lstlisting}
+
+{\footnotesize\itshape Inferred}
+
+\begin{lstlisting}[style=same]
+  goal
+\end{lstlisting}
+\begin{lstlisting}[style=new]
++ align(0,0)
++ align(X,0) :- 0 < X, n(X)
++ align(X,Y) :- 0 < X, 0 < Y, m(Y), n(X)
+\end{lstlisting}
+\begin{lstlisting}[style=old]
+- align(X,Y) :- n(X), n(Y)
+\end{lstlisting}
+
+{\footnotesize\itshape Dead rules}
+\begin{lstlisting}[style=same]
+  align(X0,X1) :- align(X0,X2), word'(X3,X2,X1), score(eps,X3)
+\end{lstlisting}
+
+\subsection*{No edits: score only relates words}
+
+{\footnotesize\itshape Input types and rules}
+\begin{lstlisting}[style=prog]
+word(W,I,K) :- w(W), n(I), n(K), (I < K). word'(W,I,K) :- x(W), m(I), m(K), (I < K).
+length(I) :- n(I). length'(I) :- m(I). score(X,Y) :- w(X), x(Y). n(0). m(0). fail :- w(eps).
+fail :- x(eps). (I < K) :- (I < J), (J < K). fail :- (I < I).
+\end{lstlisting}
+
+{\footnotesize\itshape Inferred}
+
+\begin{lstlisting}[style=same]
+  goal
+\end{lstlisting}
+\begin{lstlisting}[style=new]
++ align(0,0)
++ align(X,Y) :- 0 < X, 0 < Y, m(Y), n(X)
+\end{lstlisting}
+\begin{lstlisting}[style=old]
+- align(X,Y) :- n(X), n(Y)
+\end{lstlisting}
+
+{\footnotesize\itshape Dead rules}
+\begin{lstlisting}[style=same]
+  align(X0,X1) :- align(X0,X2), word'(X3,X2,X1), score(eps,X3)
+  align(X0,X1) :- align(X2,X1), word(X3,X2,X0), score(X3,eps)
+\end{lstlisting}
+
+\section{arc-standard}
+
+\begin{lstlisting}[style=prog]
+b(I,I,K) += word(I,G424,K).
+goal(N) += b(0,0,N).
+b(I,H2,K) += b(I,H1,J) * b(J,H2,K) * score(H1 <~ H2).
+b(I,H1,K) += b(I,H1,J) * b(J,H2,K) * score(H1 ~> H2).
+inputs: word(_,_,_); len(_); score(_ <~ _); score(_ ~> _).
+outputs: goal(_).
+\end{lstlisting}
+
+\subsection*{Base: heads are positions}
+
+{\footnotesize\itshape Input types and rules}
+\begin{lstlisting}[style=prog]
+word(I,X,K) :- n(I), w(X), n(K). score(X <~ Y) :- n(X), n(Y). score(X ~> Y) :- n(X), n(Y).
+len(I) :- n(I). n(0).
+\end{lstlisting}
+
+{\footnotesize\itshape Inferred}
+
+\begin{lstlisting}[style=same]
+b(X,Y,Z) :- n(X), n(Y), n(Z)
+goal(X) :- n(X)
+\end{lstlisting}
+
+\subsection*{I $<$ K}
+
+{\footnotesize\itshape Input types and rules}
+\begin{lstlisting}[style=prog]
+word(I,X,K) :- n(I), w(X), n(K), (I < K). score(X <~ Y) :- n(X), n(Y). score(X ~> Y) :-
+n(X), n(Y). len(I) :- n(I). n(0). (I < K) :- (I < J), (J < K). fail :- (I < I).
+\end{lstlisting}
+
+{\footnotesize\itshape Inferred}
+
+\begin{lstlisting}[style=new]
++ b(X,X,Y) :- X < Y, n(X), n(Y)
++ b(X,Y,Z) :- X < Y, Y < Z, n(X), n(Y), n(Z)
++ goal(X) :- 0 < X, n(X)
+\end{lstlisting}
+\begin{lstlisting}[style=old]
+- b(X,Y,Z) :- n(X), n(Y), n(Z)
+- goal(X) :- n(X)
+\end{lstlisting}
+
+\subsection*{I $<$ K, arcs follow word order: X $<$\textasciitilde{} Y has X $<$ Y, X \textasciitilde{}> Y has X $<$ Y}
+
+{\footnotesize\itshape Input types and rules}
+\begin{lstlisting}[style=prog]
+word(I,X,K) :- n(I), w(X), n(K), (I < K). score(X <~ Y) :- n(X), n(Y), (X < Y). score(X ~>
+Y) :- n(X), n(Y), (X < Y). len(I) :- n(I). n(0). (I < K) :- (I < J), (J < K). fail :- (I <
+I).
+\end{lstlisting}
+
+{\footnotesize\itshape Inferred}
+
+\begin{lstlisting}[style=new]
++ b(X,X,Y) :- X < Y, n(X), n(Y)
++ b(X,Y,Z) :- X < Y, Y < Z, n(X), n(Y), n(Z)
++ goal(X) :- 0 < X, n(X)
+\end{lstlisting}
+\begin{lstlisting}[style=old]
+- b(X,Y,Z) :- n(X), n(Y), n(Z)
+- goal(X) :- n(X)
+\end{lstlisting}
+
+\subsection*{I $<$ K, arcs given as X $<$\textasciitilde{} Y with Y $<$ X (wrong way round)}
+
+{\footnotesize\itshape Input types and rules}
+\begin{lstlisting}[style=prog]
+word(I,X,K) :- n(I), w(X), n(K), (I < K). score(X <~ Y) :- n(X), n(Y), (Y < X). score(X ~>
+Y) :- n(X), n(Y), (Y < X). len(I) :- n(I). n(0). (I < K) :- (I < J), (J < K). fail :- (I <
+I).
+\end{lstlisting}
+
+{\footnotesize\itshape Inferred}
+
+\begin{lstlisting}[style=new]
++ b(X,X,Y) :- X < Y, n(X), n(Y)
++ goal(X) :- 0 < X, n(X)
+\end{lstlisting}
+\begin{lstlisting}[style=old]
+- b(X,Y,Z) :- n(X), n(Y), n(Z)
+- goal(X) :- n(X)
+\end{lstlisting}
+
+{\footnotesize\itshape Dead rules}
+\begin{lstlisting}[style=same]
+  b(X0,X1,X2) :- b(X0,X3,X4), b(X4,X1,X2), score(X3 <~ X1)
+  b(X0,X1,X2) :- b(X0,X1,X3), b(X3,X4,X2), score(X1 ~> X4)
+\end{lstlisting}
+
+\subsection*{I $<$ K, 0 is first, word 0 never modifies}
+
+{\footnotesize\itshape Input types and rules}
+\begin{lstlisting}[style=prog]
+word(I,X,K) :- n(I), w(X), n(K), (I < K). score(X <~ Y) :- n(X), n(Y), (0 < X). score(X ~>
+Y) :- n(X), n(Y), (0 < Y). len(I) :- n(I). n(0). (I < K) :- (I < J), (J < K). fail :- (I <
+I). fail :- (I < 0).
+\end{lstlisting}
+
+{\footnotesize\itshape Inferred}
+
+\begin{lstlisting}[style=new]
++ b(X,X,Y) :- X < Y, n(X), n(Y)
++ b(X,Y,Z) :- X < Y, Y < Z, 0 < X, n(X), n(Y), n(Z)
++ goal(X) :- 0 < X, n(X)
+\end{lstlisting}
+\begin{lstlisting}[style=old]
+- b(X,Y,Z) :- n(X), n(Y), n(Z)
+- goal(X) :- n(X)
+\end{lstlisting}
+
+\section{hmm}
+
+\begin{lstlisting}[style=prog]
+v(0,start) += 1.
+v(T',Y') += v(T,Y) * emission(Y,X) * transition(Y,Y') * obs(T,X,T').
+goal += v(N,stop) * length(N).
+inputs: obs(_,_,_); length(_); emission(_,_); transition(_,_).
+outputs: goal.
+\end{lstlisting}
+
+\subsection*{Base}
+
+{\footnotesize\itshape Input types and rules}
+\begin{lstlisting}[style=prog]
+obs(T,X,T') :- n(T), w(X), n(T'). length(N) :- n(N). emission(Y,X) :- s(Y), w(X).
+transition(Y,Y') :- s(Y), s(Y'). n(0). s(start). s(stop).
+\end{lstlisting}
+
+{\footnotesize\itshape Inferred}
+
+\begin{lstlisting}[style=same]
+goal
+v(X,Y) :- n(X), s(Y)
+\end{lstlisting}
+
+\subsection*{I $<$ K}
+
+{\footnotesize\itshape Input types and rules}
+\begin{lstlisting}[style=prog]
+obs(T,X,T') :- n(T), w(X), n(T'), (T < T'). length(N) :- n(N). emission(Y,X) :- s(Y), w(X).
+transition(Y,Y') :- s(Y), s(Y'). n(0). s(start). s(stop). (I < K) :- (I < J), (J < K). fail
+:- (I < I).
+\end{lstlisting}
+
+{\footnotesize\itshape Inferred}
+
+\begin{lstlisting}[style=same]
+  goal
+\end{lstlisting}
+\begin{lstlisting}[style=new]
++ v(0,start)
++ v(X,Y) :- 0 < X, n(X), s(Y)
+\end{lstlisting}
+\begin{lstlisting}[style=old]
+- v(X,Y) :- n(X), s(Y)
+\end{lstlisting}
+
+\subsection*{Nothing enters start, nothing leaves stop}
+
+{\footnotesize\itshape Input types and rules}
+\begin{lstlisting}[style=prog]
+obs(T,X,T') :- n(T), w(X), n(T'), (T < T'). length(N) :- n(N). emission(Y,X) :- a(Y), w(X).
+transition(Y,Y') :- a(Y), b(Y'). n(0). a(start). b(stop). fail :- b(start). fail :- a(stop).
+(I < K) :- (I < J), (J < K). fail :- (I < I).
+\end{lstlisting}
+
+{\footnotesize\itshape Inferred}
+
+\begin{lstlisting}[style=same]
+  goal
+\end{lstlisting}
+\begin{lstlisting}[style=new]
++ v(0,start)
++ v(X,Y) :- 0 < X, b(Y), n(X)
+\end{lstlisting}
+\begin{lstlisting}[style=old]
+- v(X,Y) :- n(X), s(Y)
+\end{lstlisting}
+
+\subsection*{Layered: states alternate between a and b}
+
+{\footnotesize\itshape Input types and rules}
+\begin{lstlisting}[style=prog]
+obs(T,X,T') :- n(T), w(X), n(T'), (T < T'). length(N) :- n(N). emission(Y,X) :- a(Y), w(X).
+emission(Y,X) :- b(Y), w(X). transition(Y,Y') :- a(Y), b(Y'). transition(Y,Y') :- b(Y),
+a(Y'). n(0). a(start). b(stop). fail :- a(X), b(X). (I < K) :- (I < J), (J < K). fail :- (I
+< I).
+\end{lstlisting}
+
+{\footnotesize\itshape Inferred}
+
+\begin{lstlisting}[style=same]
+  goal
+\end{lstlisting}
+\begin{lstlisting}[style=new]
++ v(0,start)
++ v(X,Y) :- 0 < X, a(Y), n(X)
++ v(X,Y) :- 0 < X, b(Y), n(X)
+\end{lstlisting}
+\begin{lstlisting}[style=old]
+- v(X,Y) :- n(X), s(Y)
+\end{lstlisting}
+
+\subsection*{Layered, and sentence positions alternate too (length even)}
+
+{\footnotesize\itshape Input types and rules}
+\begin{lstlisting}[style=prog]
+obs(T,X,T') :- e(T), w(X), o(T'). obs(T,X,T') :- o(T), w(X), e(T'). length(N) :- e(N).
+emission(Y,X) :- a(Y), w(X). emission(Y,X) :- b(Y), w(X). transition(Y,Y') :- a(Y), b(Y').
+transition(Y,Y') :- b(Y), a(Y'). e(0). a(start). b(stop). fail :- a(X), b(X). fail :- e(X),
+o(X).
+\end{lstlisting}
+
+{\footnotesize\itshape Inferred}
+
+\begin{lstlisting}[style=new]
++ v(X,Y) :- a(Y), e(X)
++ v(X,Y) :- b(Y), o(X)
+\end{lstlisting}
+\begin{lstlisting}[style=old]
+- goal
+- v(X,Y) :- n(X), s(Y)
+\end{lstlisting}
+
+{\footnotesize\itshape Dead rules}
+\begin{lstlisting}[style=same]
+  goal :- v(X0,stop), length(X0)
+\end{lstlisting}
+
+\textbf{The output is impossible.}
+
+\section{bar-hillel}
+
+\begin{lstlisting}[style=prog]
+goal += p(0,G98,"ROOT",G99,N) * len(N).
+p(I,A,X,D,K) += p(I,A,Y,B,J) * p(J,C,Z,D,K) * rewrite(X,Y,Z) * bigram(B,C).
+p(I,X,X,X,K) += tag(X,W) * word(W,I,K).
+inputs: len(_); word(_,_,_); bigram(_,_); rewrite(_,_,_); tag(_,_).
+outputs: goal.
+\end{lstlisting}
+
+\subsection*{Base}
+
+{\footnotesize\itshape Input types and rules}
+\begin{lstlisting}[style=prog]
+word(W,I,K) :- w(W), n(I), n(K). len(I) :- n(I). tag(X,W) :- k(X), w(W). rewrite(X,Y,Z) :-
+k(X), k(Y), k(Z). bigram(A,B) :- k(A), k(B). k("ROOT"). n(0).
+\end{lstlisting}
+
+{\footnotesize\itshape Inferred}
+
+\begin{lstlisting}[style=same]
+goal
+p(X,Y,Z,I,J) :- k(I), k(Y), k(Z), n(J), n(X)
+\end{lstlisting}
+
+\subsection*{I $<$ K, preterminals t apart from k}
+
+{\footnotesize\itshape Input types and rules}
+\begin{lstlisting}[style=prog]
+word(W,I,K) :- w(W), n(I), n(K), (I < K). len(I) :- n(I). tag(X,W) :- t(X), w(W).
+rewrite(X,Y,Z) :- k(X), g(Y), g(Z). bigram(A,B) :- t(A), t(B). g(X) :- k(X). g(X) :- t(X).
+k("ROOT"). n(0). fail :- k(X), t(X). (I < K) :- (I < J), (J < K). fail :- (I < I).
+\end{lstlisting}
+
+{\footnotesize\itshape Inferred}
+
+\begin{lstlisting}[style=same]
+  goal
+\end{lstlisting}
+\begin{lstlisting}[style=new]
++ p(X,Y,Y,Y,Z) :- X < Z, n(X), n(Z), t(Y)
++ p(X,Y,Z,I,J) :- X < J, k(Z), n(J), n(X), t(I), t(Y)
+\end{lstlisting}
+\begin{lstlisting}[style=old]
+- p(X,Y,Z,I,J) :- k(I), k(Y), k(Z), n(J), n(X)
+\end{lstlisting}
+
+\subsection*{Bigrams over the wrong symbols (k)}
+
+{\footnotesize\itshape Input types and rules}
+\begin{lstlisting}[style=prog]
+word(W,I,K) :- w(W), n(I), n(K), (I < K). len(I) :- n(I). tag(X,W) :- t(X), w(W).
+rewrite(X,Y,Z) :- k(X), g(Y), g(Z). bigram(A,B) :- k(A), k(B). g(X) :- k(X). g(X) :- t(X).
+k("ROOT"). n(0). fail :- k(X), t(X). (I < K) :- (I < J), (J < K). fail :- (I < I).
+\end{lstlisting}
+
+{\footnotesize\itshape Inferred}
+
+\begin{lstlisting}[style=new]
++ p(X,Y,Y,Y,Z) :- X < Z, n(X), n(Z), t(Y)
+\end{lstlisting}
+\begin{lstlisting}[style=old]
+- goal
+- p(X,Y,Z,I,J) :- k(I), k(Y), k(Z), n(J), n(X)
+\end{lstlisting}
+
+{\footnotesize\itshape Dead rules}
+\begin{lstlisting}[style=same]
+  goal :- p(0,X0,"ROOT",X1,X2), len(X2)
+  p(X0,X1,X2,X3,X4) :- p(X0,X1,X5,X6,X7), p(X7,X8,X9,X3,X4), rewrite(X2,X5,X9),
+      bigram(X6,X8)
+\end{lstlisting}
+
+\textbf{The output is impossible.}
+
+\end{document}

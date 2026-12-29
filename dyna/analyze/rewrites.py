@@ -1,13 +1,12 @@
 """
 Implementation of the rewrite-based simple type system.
 """
-from arsenal import colors
-from itertools import combinations
+from collections import defaultdict
+from itertools import combinations, product
 
-from dyna.pretty import PrettyPrinter
-from dyna.term import Term, fresh, term_vars, Subst, is_var, generalizer, deref, MostGeneralSet
+from dyna.term import Term, fresh, term_vars, Subst, is_var, generalizer, deref, snap, Var, MostGeneralSet
 from dyna.program import Program, Rule
-from dyna.propagate import ConstraintPropagation, scons
+from dyna.propagate import ConstraintPropagation, Definitions, is_compound, scons, subterms
 
 # We can encode fundeps with this scheme.  For example,
 # W=W' :- word(W,I,J), word(W',I,J').
@@ -21,8 +20,8 @@ from dyna.propagate import ConstraintPropagation, scons
 # In practice, I think we should use the syntactic sugar !n("ROOT").
 # (or ~n("ROOT") if we think ! looks too confusingly like an assertion).
 
-DEBUG = 0
-STOP_ON_ERROR = False
+# Constraints that are not about data
+INTERNAL = {('$bound', 1), ('$free', 1), ('=', 2)}
 
 
 def equal_vars(X, bindings):
@@ -39,11 +38,27 @@ def equal_vars(X, bindings):
     return reached
 
 
-class Rewrites:
+def clash(x, y):
+    "Do `x` and `y` differ in a way that no substitution can repair?"
+    x = snap(x); y = snap(y)
+    if isinstance(x, Var) or isinstance(y, Var): return False
+    if isinstance(x, Term) and isinstance(y, Term):
+        return x.signature != y.signature or any(map(clash, x.args, y.args))
+    return x != y
 
-    def __init__(self, rules):
+
+class Rewrites:
+    """What the parametric constraints mean, and the operations on simple types that depend on it.
+
+    `rules` and `definitions` are explained in `dyna/propagate.py`."""
+
+    def __init__(self, rules='', definitions=''):
+        if isinstance(rules, str): rules = Program(rules)
+        self.definitions = Definitions(definitions)
+        self._cache = {}
         self.cp = ConstraintPropagation(
             rules,
+            definitions = self.definitions,
             # the rule below is redundant, but it is in contrast to the "no free merge" case
             # $bound(X) :- $free(X), $bound(X).
             propagation_hooks = [self._propagation_hook_bound]
@@ -51,9 +66,8 @@ class Rewrites:
 
         # Sometimes free and bound don
         self.cp_no_free_merge = ConstraintPropagation(
-            rules + """
-            $fail :- $free(X), $bound(X).
-            """,
+            rules + Program("$fail :- $free(X), $bound(X)."),
+            definitions = self.definitions,
             propagation_hooks = [self._propagation_hook_bound]
         )
 
@@ -77,23 +91,23 @@ class Rewrites:
     def __repr__(self):
         return f'{self.__class__.__name__} {Program(self.cp.rules)}'
 
-    def __call__(self, R, drop_checked=False, USE_INSTS=True, ALLOW_FREE_MERGE=True):
+    def __call__(self, R, drop_checked=False, USE_INSTS=True, ALLOW_FREE_MERGE=True, drop_built=True, terms=(), keep=()):
+        """Propagate the constraints of the simple type `R`.  Returns None if `R` is empty.
+
+        `drop_built` leaves out constraints that others in the result add up to, such as `ks([X|Xs])` next to `k(X)` and
+        `ks(Xs)`.  `terms` and `keep` are for `ConstraintPropagation`."""
         assert isinstance(R, Rule), R
         R = deref(R)
         cp = self.cp_no_free_merge if not ALLOW_FREE_MERGE else self.cp
 
-        chart = cp(R.body)
+        chart = cp(R.body, terms=[*R.head.args, *terms], keep=keep)
         if chart is None: return
+        subst = cp.subst
+        chart = {x for x in chart if isinstance(x, Term)}
 
-        # Unify, as the equations can go in a circle: a functional dependency derives both X=Y and Y=X.
-        subst = Subst()
-        for [_, x, y] in cp.bindings:
-            if subst.mgu(x, y) is Subst.FAIL: return
-        chart = {subst(x) for x in chart if isinstance(x, Term) and x.fn != '='}
-
-        assert all(isinstance(x, Term) for x in chart)
-
-        drop = set(cp.checked) if drop_checked else set()
+        drop = set()
+        if drop_checked: drop |= cp.checked
+        if drop_built: drop |= cp.built
 
         # The issue we have with intersection (i.e., the reason why we have
         # ALLOW_FREE_MERGE=False) is that we actually do truly have intersection (subsumption
@@ -150,48 +164,41 @@ class Rewrites:
                     ALLOW_FREE_MERGE=ALLOW_FREE_MERGE)
 
     def covers(self, r, s):
-        "Return true if `r ⊇ s`"
+        """Return true if `r ⊇ s`: some substitution turns the head of `r` into the head of `s`, and the body of `r` then
+        follows from the body of `s`."""
+        if clash(r.head, s.head): return False
+        r = fresh(r)
 
-        subst = Subst().mgu(r.head, s.head)
-        if subst is Subst.FAIL: return
-
-        # substitution constraints
-        sc = scons(subst)
-
-        # specialize the r rule to match s's head.
-        R = self(Rule(r.head, *r.body, *sc), drop_checked=True)
-        S = self(s, drop_checked=True)
-
-        t = Rule(r.head, *s.body, *r.body, *sc)
-        T = self(t, ALLOW_FREE_MERGE=False, drop_checked=True)
-
-        if DEBUG > 2:
-            head_cond = S is not None and T is not None and s.head == T.head
-            body_cond = S == T == None or (T is not None and S is not None) and set(S.body) >= set(T.body)
-            cond = head_cond and body_cond
-
-            print = PrettyPrinter().print
-            print()
-            print('= COVERS ====')
-            print(subst)
-            print('r=', r)
-            print('s=', s)
-            print('t=', t)
-            print('---')
-            print('R=', R)
-            print('S=', S)
-            print('T=', T)
-            print('---')
-            print('head-cond:', head_cond)
-            print('body-cond:', body_cond)
-            print('overall', cond)
-            print('=============')
-
+        # Propagation can instantiate `s`, so do it first.
+        S = self._propagated(s)
         if S is None: return True
-        if R is None: return False
-        if T is None: return False
+        theta = Subst().cover(r.head, S.head)
+        if theta is Subst.FAIL: return False
 
-        return S.head == T.head and set(S.body) >= set(T.body)
+        # The common case: every constraint of `r` is something that `S` says.
+        facts = set(S.body)
+        def says(x): return x in facts or x.fn == '$bound' and all(Term('$bound', v) in facts for v in term_vars(x))
+        if not any(x.fn == '$free' for x in facts) and all(x.fn != '$free' and says(x) for x in theta(r.body)):
+            return True
+
+        # Add the constraints of `r`.  They may not say anything new about the variables of `S`.
+        T = self(Rule(S.head, *S.body, *r.body, *scons(theta)), ALLOW_FREE_MERGE=False,
+                 drop_checked=True, drop_built=False, keep=term_vars(S))
+        if T is None or T.head != S.head: return False
+
+        new = set(T.body) - facts
+        if not any(is_compound(t) for x in new for t in x.args): return not new
+
+        # `T` mentions terms that `S` does not, so ask what `S` says about them.
+        S = self(S, drop_checked=True, drop_built=False, terms={t for x in new for t in x.args})
+        return new.issubset(S.body)
+
+    def _propagated(self, s):
+        "All that follows from the simple type `s`.  We compare the same types many times, so we remember the answer."
+        if s not in self._cache:
+            if len(self._cache) > 1000: self._cache.clear()
+            self._cache[s] = self(s, drop_checked=True, drop_built=False)
+        return self._cache[s]
 
     def same(self, r, s):
         return self.covers(r, s) and self.covers(s, r)  # pylint: disable=W1114
@@ -223,79 +230,61 @@ class Rewrites:
             else:
                 return p.spawn(tmp)
 
+    def pull(self, head, *sides):
+        """The most specific simple type with this `head` that covers all `sides`.
+
+        Each side is a pair of a substitution that maps the `head` to the head of a simple type, and the propagated body of
+        that type.  We keep the constraints on variables of the `head` that hold on every side."""
+        vs = term_vars(head)
+        by_signature = [defaultdict(list) for _ in sides]
+        for index, [_, body] in zip(by_signature, sides):
+            for x in body:
+                if x.signature not in INTERNAL: index[x.signature].append(x)
+
+        def preimages(*xs):
+            "All terms over the variables of the head that each side maps to the respective one of `xs`."
+            for v in vs:
+                if all(s(v) == x for x, [s, _] in zip(xs, sides)): yield v
+            x, *rest = xs
+            if isinstance(x, Term):
+                if all(isinstance(y, Term) and y.signature == x.signature for y in rest):
+                    for args in product(*(list(preimages(*ys)) for ys in zip(*(y.args for y in xs)))):
+                        yield Term(x.fn, *args)
+            elif not is_var(x) and all(x == y for y in rest):
+                yield x
+
+        body = set()
+        for sig in set(by_signature[0]).intersection(*by_signature):
+            for xs in product(*(index[sig] for index in by_signature)):
+                for args in product(*(list(preimages(*ys)) for ys in zip(*(x.args for x in xs)))):
+                    body.add(Term(sig[0], *args))
+
+        # Drop ground constraints (i.e., assume they succeed).
+        return Rule(head, *(x for x in body if term_vars(x)))
+
     def anti_unifier(self, r, s):
         """Return the most specific simple type `t` such that `t ⊇ r and t ⊇ s`.
 
-        The head is the most specific generalization of the heads: a variable for each pair of subterms
-        that disagree.  The body has the constraints on these variables that both `r` and `s` entail.
+        The head is the most specific generalization of the heads: a variable for each pair of subterms that disagree.
+        So `t` is the product of `r` and `s`, seen as conjunctive queries, after propagation.
 
-        So `t` is the product of `r` and `s`, seen as conjunctive queries, after propagation.  Two limits:
-        constraints on local variables are dropped, as everywhere in the type analysis, and entailment is
-        only as good as `covers`, which can build up a constraint from its parts only for `ks` and `ws`."""
-
-        r = fresh(r)
-        s = fresh(s)
+        Constraints on local variables are dropped, as everywhere in the type analysis, and so are `$bound` and `$free`."""
 
         # Constraints can imply equations (e.g., functional dependencies), which the heads must show.
-        r1 = self(r, USE_INSTS=False)
-        s1 = self(s, USE_INSTS=False)
-        if r1 is None: return s
-        if s1 is None: return r
-        r, s = r1, s1
+        r1 = self(fresh(r), USE_INSTS=False, drop_built=False)
+        s1 = self(fresh(s), USE_INSTS=False, drop_built=False)
+        if r1 is None: return fresh(s)
+        if s1 is None: return fresh(r)
 
         pairs = {}
-        new_head = generalizer(r.head, s.head, pairs)
-        head_vars = term_vars(new_head)
+        head = generalizer(r1.head, s1.head, pairs)
+        left = Subst({v: x for (x, _), v in pairs.items()})
+        right = Subst({v: y for (_, y), v in pairs.items()})
+        return self.simplify(self.pull(head, (left, r1.body), (right, s1.body)))
 
-        # Propagate each body onto the shared generalized head.
-        R = self.cp({*r.body, *scons(Subst().mgu(r.head, new_head))})
-        S = self.cp({*s.body, *scons(Subst().mgu(s.head, new_head))})
-
-        # If either side is unsatisfiable then it contributes no constraints to
-        # the overlap, so the other side covers it.
-        if R is None: return s
-        if S is None: return r
-
-        def useful(x):
-            return (
-                isinstance(x, Term)
-                and x.fn not in {'=', '$bound', '$free'}
-                and len(term_vars(x)) > 0     # drop ground, existential constraints (i.e., assume they succeed)
-                and term_vars(x) <= head_vars # keep only head-connected constraints
-            )
-
-        # A constraint belongs in the anti-unifier iff *both* r and s entail it.  There are two ways to
-        # find them.
-        #
-        # 1. Generalize a constraint of r with one of s, using the variables of the head.  Both entail the
-        #    result.  When both sides repeat a variable, but in different places, this is the only way to
-        #    see it; e.g., `e(P,Q,R)` for `p(X,X,W) :- e(X,X,W)` and `p(A,B,B) :- e(A,B,B)`.
-        body = {
-            x for x in (
-                generalizer(a, b, pairs) for a in r.body for b in s.body
-                if isinstance(a, Term) and isinstance(b, Term) and a.fn == b.fn and len(a) == len(b)
-            ) if useful(x)
-        }
-
-        # 2. One side may state it in a different shape (e.g., `k(Y2), ks(Ys)` for `ks([Y2|Ys])`).  So we
-        #    test each constraint that propagation finds on the head's variables.
-        candidates = {x for x in set(R) | set(S) if useful(x)} - body
-        body |= {
-            A for A in candidates
-            if self.covers(Rule(new_head, A), r) and self.covers(Rule(new_head, A), s)
-        }
-
-        t = Rule(new_head, *body)
-
-        if DEBUG > 2:
-            print = PrettyPrinter().print
-            print()
-            print(colors.orange % '= ANTI-UNIFIER ====')
-            print('r=', r)
-            print('s=', s)
-            for A in candidates | body:
-                kept = A in body
-                print('  ', colors.mark(kept), A)
-            print(colors.orange % 'FINAL', t)
-
-        return t
+    def simplify(self, r):
+        "Leave out constraints on compound terms that follow from the others, such as `ks([X|Xs])` from `k(X)` and `ks(Xs)`."
+        body = set(r.body)
+        for x in sorted(body, key=lambda x: -sum(1 for a in x.args for _ in subterms(a))):
+            if any(map(is_compound, x.args)) and self.cp.explains(body - {x}, x): body.remove(x)
+        return Rule(r.head, *body)

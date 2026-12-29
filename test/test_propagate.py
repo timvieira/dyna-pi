@@ -195,7 +195,7 @@ def test_rewrites():
     # Below, are some very basic tests for built-in evaluation
     R0 = ConstraintPropagation('')
     test('goal(X) :- (X is 3 + 1).',
-         'goal(4) :- (4 is 3 + 1) * (4 = 4).', theory=R0)
+         'goal(4).', theory=R0)     # equations are solved, so there is no `4 = 4` left
 
     test('goal :- (11 is 3 + 1).',  # builtin-constraint fails
          None, theory=R0)
