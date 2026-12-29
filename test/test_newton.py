@@ -1,8 +1,8 @@
 import numpy as np
 
-from dyna import Program, Symbol, Rule, Term, SolverLimitation
+from dyna import Program, Symbol, Rule, Term
 import pytest
-from semirings import MinPlus
+from semirings import MinPlus, Float, NonNeg
 
 
 def test_geom1():
@@ -262,13 +262,29 @@ def test_nonlinear_recursion(src, want):
     'x += y*z.  y += 1.  y += 3*y.  z += 1.', 'x += 0.4.  x += y*y.  y += 0.4.  y += x*x.  x += x*y.',
     'x += p(1,1).  p(X,Y) += 0.16 * e(X,Y).  p(X,Z) += p(X,Y) * p(Y,Z).  e(1,1). e(1,2). e(2,1).',
 ])
-def test_an_infinite_answer_is_not_a_finite_one(src):
-    with pytest.raises(SolverLimitation, match='infinite'): Program(src, inputs='', outputs='x.').newton()
+def test_infinite_answers(src):
+    p = Program(src + '  y1 += 2.  y1 += 0.5 * y1.', inputs='', outputs='x. y1.', semiring=NonNeg)
+    chart = p.newton()
+    [x], [y] = chart.user_query('x'), chart.user_query('y1')
+    assert x.body == (float('inf'),) and y.body[0] == pytest.approx(4)          # and only what is infinite
 
 
-def test_negative_weights_are_allowed():
-    [r] = Program('x += 3.  x += -0.5 * x.', inputs='', outputs='x.').newton()
-    assert r.body[0] == pytest.approx(2)
+def test_the_semiring_says_what_the_solution_is():
+    p = Program('x += 1.  x += 2 * x.', inputs='', outputs='x.')
+    assert p.lift_semiring(NonNeg).solve_linear().rules[0].body == (float('inf'),)
+    assert p.lift_semiring(Float).solve_linear().rules[0].body == (-1,)
+
+
+@pytest.mark.parametrize('src, want', [
+    ('x += 3.  x += -0.5 * x.', 2),
+    # The powers of this matrix go to zero.  Elimination has to get past the pivot 1.5.
+    ('x += 1.  x += 1.5 * x.  x += -1 * y.  y += x.  y += -0.5 * y.', 6),
+    ('x += 0.3.  x += -1 * x * x.', (-1 + 2.2**0.5) / 2),
+    ('x += 0.3.  x += -1 * x * y.  y += 0.2.  y += x * x.', iterate(lambda x, y: (.3 - x*y, .2 + x*x), (0, 0))),
+])
+def test_negative_weights(src, want):
+    [r] = Program(src, inputs='', outputs='x.').newton().user_query('x')
+    assert r.body[0] == pytest.approx(want, rel=1e-12)
 
 
 if __name__ == '__main__':
