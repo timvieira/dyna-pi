@@ -4,7 +4,7 @@ from lark.exceptions import LarkError
 
 from functools import lru_cache
 
-from semirings import Float
+from semirings import Float, Free
 
 from dyna.exceptions import DynaParserException
 from dyna.term import Term, Var, fresh, flatten, flatten_op
@@ -74,6 +74,13 @@ class DynaTransformer(Transformer):
         [op, a] = x
         return Term(str(op), a)
 
+    def postfix_op(self, x):
+        [a, op] = x
+        return Term(str(op), a)
+
+    def unit(self, _):
+        return Term('()')
+
     def noop(self, x):
         [x] = x
         return x
@@ -85,7 +92,7 @@ class DynaTransformer(Transformer):
         [a, _] = x
         if isinstance(a, Term) and (a.fn in AGGRS):
             [_, head, value] = a
-            return fresh(Rule(head, *(bb for b in flatten(value) for bb in flatten_op(b, '*'))))
+            return fresh(Rule(head, *(y for b in flatten(value) for x in flatten_op(b, '*') for y in factors(x))))
         else:
             return fresh(Rule(a))
 
@@ -155,6 +162,42 @@ class DynaTransformer(Transformer):
     def int(self, x):
         [a] = x
         return int(a)
+
+
+def constant(x):
+    """The value of a constant expression, or None if `x` is something else, such as an item.
+
+    Besides numbers, there are sums, products, the star `x^*`, a count `3#x`, which is x + x + x, and one, which is `()`."""
+    if isinstance(x, Var): return
+    if not isinstance(x, Term): return Free.lift(x)
+    if x.fn == '()' and not x.args: return Free.one
+    if x.fn == '#' and len(x.args) == 2:
+        n, y = count(x.args[0]), constant(x.args[1])
+        return Free.multiplicity(y, n) if y is not None and n is not None else None
+    if (x.fn, len(x.args)) not in {('+', 2), ('*', 2), ('^*', 1)}: return
+    ys = [constant(y) for y in x.args]
+    if any(y is None for y in ys): return
+    return ys[0] + ys[1] if x.fn == '+' else ys[0] * ys[1] if x.fn == '*' else ys[0].star()
+
+
+def count(n):
+    "The number of copies that the left side of `#` stands for, or None."
+    if n == Term('inf') or isinstance(n, float) and n == Float.inf: return Float.inf      # `inf` reads as an item, and `∞` does not
+    return n if isinstance(n, int) and not isinstance(n, bool) and n >= 0 else None
+
+
+def factors(x):
+    "The factors of a rule's body that the expression `x` stands for."
+    if not isinstance(x, Term): return [x]
+    c = constant(x)
+    if c is not None: return [c]
+    if x.fn == '^*':
+        raise DynaParserException(f'only a constant can have a star, and not `{x}`.  Use recursion: `s.  s += x * s.`')
+    if x.fn == '#' and len(x.args) == 2:
+        n, y = count(x.args[0]), x.args[1]
+        if n is None: raise DynaParserException(f'the left side of `#` has to be a count, in `{x}`')
+        return [Free.multiple(n), *(z for b in flatten_op(y, '*') for z in factors(b))]
+    return [x]
 
 
 class Parser:
@@ -260,6 +303,7 @@ functor: FUNCTOR1 -> functor
    | literal
    | variable
    | "(" expr1 ")"
+   | "(" ")"        -> unit
 
 """
 
@@ -302,7 +346,7 @@ class UnaryOp(Op):
     def __init__(self, op, priority, position='prefix', callback=None, evaluation=None):
         assert position in {prefix, postfix}
         self.position = position
-        if callback is None: callback = 'unary_op'
+        if callback is None: callback = 'unary_op' if position == prefix else 'postfix_op'
         super().__init__(op=op, arity=1, priority=priority, evaluation=evaluation, callback=callback)
 
     def render(self, OP, i):
@@ -464,6 +508,7 @@ ops = [
     # postfix operations
     UnaryOp(    '!', 9.1, position='postfix'),
     #UnaryOp(    '?',   9, position='postfix'),
+    UnaryOp(   '^*',  10, position='postfix'),
 
 ]
 

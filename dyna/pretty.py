@@ -62,6 +62,7 @@ class Escape:
         return self.x
 
 
+from semirings import Free
 import arsenal
 
 
@@ -199,6 +200,7 @@ class PrettyPrinter:
                 def wrap(z):
                     if isinstance(z, Rule): return parens(z)
                     if not isinstance(z, (Var, Term)):
+                        if isinstance(z, Free) and len(z.terms) > 1 and len(x.body) > 1: z = f'({z})'
 #                        if hasattr(z, 'fsa'):
 #                            return Escape(f'<div style="display: inline; border:thin solid red;">{z.fsa.min()._repr_html_()}</div>')
 #                        if hasattr(z, '_repr_html_'):
@@ -262,11 +264,18 @@ class PrettyPrinter:
                 return self.pp_list(x)
             elif fn in {'?', '!', '*'}:
                 return fn
+            elif fn == '()':
+                return fn
             else:
                 return self.pp_functor(fn)
 
         elif x.arity == 1:
             fn = str(fn)
+
+            if fn == '^*':
+                [y] = x.args
+                infix = isinstance(y, Term) and (y.arity == 2 and y.fn in binops or y.arity == 1 and y.fn in unaryops and y.fn != '^*')
+                return f'({self(y)})^*' if infix else f'{self(y)}^*'
 
             if fn in unaryops:
                 if fn == 'not': fn = 'not '

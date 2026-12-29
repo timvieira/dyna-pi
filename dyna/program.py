@@ -1501,6 +1501,11 @@ input/output declarations</summary>\
             f = f'{prefix}{c}'
         return f
 
+    def share_constants(self):
+        "Name the parts that the constants have in common.  See `ShareConstants`."
+        from dyna.transform.share import ShareConstants
+        return ShareConstants(self)
+
     #___________________________________________________________________________
     # Constant folding, running builtins, constraint propagation
 
