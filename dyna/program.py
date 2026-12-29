@@ -91,6 +91,7 @@ def _subgoal_sort_key(x):
 class Program:
 
     parent = None   # root programs have no parent; TransformedProgram sets it per-instance
+    tolerance = 1e-7   # constant folding drops a rule if its value is this close to zero
 
     def __init__(self, rules='', inputs=None, outputs=None, semiring=None, has_builtins=True):
         if isinstance(rules, str):
@@ -130,11 +131,13 @@ class Program:
 
     def spawn(self, rules=''):
         "Create an empty program with the same 'metadata' as this one."
-        return Program(rules = rules,
-                       inputs = self.inputs,
-                       outputs = self.outputs,
-                       semiring = self.semiring,
-                       has_builtins = self.has_builtins)
+        p = Program(rules = rules,
+                    inputs = self.inputs,
+                    outputs = self.outputs,
+                    semiring = self.semiring,
+                    has_builtins = self.has_builtins)
+        p.tolerance = self.tolerance
+        return p
 
     #___________________________________________________________________________
     # CACHED STUFF
@@ -841,9 +844,9 @@ input/output declarations</summary>\
         self.user_query(query).assert_equal(want, **kwargs)
 
     def solve_linear(self):
-        "Linear solve for linearly recursive programs (Kleene)."
-        from dyna.execute.linear import kleene_linsolve
-        return kleene_linsolve(self)
+        "Linear solve for linearly recursive programs."
+        from dyna.execute.linear import LinearSolve
+        return LinearSolve(self)
 
     def solver(self, **kwargs):
         "Forward chaining for range-restricted, finite-support programs."
@@ -1145,7 +1148,15 @@ input/output declarations</summary>\
         """
         Simple implementation of the semiring Newton solver, which is based on
         solving repeated linearization of the program.
+
+        In an ω-continuous semiring (`Semiring.omega_continuous`), this converges to the least solution, which is the
+        sum over all derivations.  Everywhere else there is no guarantee, for this and for all solvers that iterate:
+
+          - In `Float`, the real numbers, the method can find a solution that is not the sum, or never stop.
+            Give a limit `T` if in doubt.
+          - Use `NonNeg` if no weight is negative.  Then a sum without a finite value is infinite.
         """
+        before = Program()
         for (t, chart, change_p, change, next_chart) in self._newton():
             if verbosity > 0:
                 print(colors.light.yellow % f'iter {t}:')
@@ -1153,19 +1164,40 @@ input/output declarations</summary>\
                 print('change_p:', fmt(change_p))
                 print('change:', fmt(change))
                 print('next_chart:', fmt(next_chart))
-            if chart == next_chart:           # fixpoint test
+            if chart == next_chart or self._is_rounding_error(change, before, next_chart):           # fixpoint test
                 if verbosity > 0: print(colors.light.yellow % 'converged')
                 return next_chart
             if T is not None and t == T:      # no more iterations
                 if verbosity > 0: print(colors.light.yellow % 'stopped early')
                 return next_chart
+            before = change
+
+    @staticmethod
+    def _is_rounding_error(change, before, chart):
+        """Is what is left of `change` only rounding error?  `before` is the change of the step before.
+
+        Then stop, since more steps make it worse.  Take x += 0.25 and x += x*x, with the double root 0.5.  A step
+        divides by 1-2x, which goes to zero there.  Near a simple root, the number of right digits doubles with each
+        step.  Near a double root, the error only halves, and only half of the digits can be right at all."""
+        def values(p): return {canonicalize(r.head): r.body[0] for r in p}
+        chart, before = values(chart), values(before)
+        def noise(x, c):
+            v = chart.get(x)
+            if not (isinstance(c, float) and isinstance(v, float)): return False
+            return abs(c) <= 1e-14 * abs(v) or abs(c) <= 1e-7 * abs(v) and abs(c) > abs(before.get(x, 0)) / 4
+        return all(noise(x, c) for x, c in values(change).items())
 
     def _newton(self):
-        # empty
-        chart = Program(semiring=self.semiring)
+        # The next steps can multiply a small number by a large one.  So drop none.
+        def empty():
+            p = Program(semiring=self.semiring)
+            p.tolerance = 0
+            return p
+        chart = empty()
+        # The recursive subgoals.  Constants and built-ins are only coefficients.
+        def subgoals(r): return [k for k, y in enumerate(r.body) if not self.is_const(y) and not self.is_builtin(y)]
         # initialize with dim<=1 derivations
-        change_p = Program([r for r in self if r.is_const() or r.is_linear()],
-                           inputs='', outputs='', semiring=self.semiring, has_builtins=False)
+        change_p = Program([r for r in self if len(subgoals(r)) <= 1], inputs='', outputs='', semiring=self.semiring)
         t = 0
         while True:
             t += 1
@@ -1173,17 +1205,14 @@ input/output declarations</summary>\
             next_chart = (chart + change).constant_folding()
             yield (t, chart, change_p, change, next_chart)
             # Linearized program
-            next_change_p = Program(semiring=self.semiring, has_builtins=False)
+            next_change_p = empty()
             for r in self:
-                x = r.head; ys = r.body; K = len(ys)
+                x = r.head; ys = r.body
                 # recursive case
-                for k in range(K):
-                    if self.is_const(ys[k]): continue
+                for k in subgoals(r):
                     next_change_p[x] = next_chart[ys[:k]] * Constant(ys[k], ys[k]) * next_chart[ys[k+1:]]
                 # base case
-                for i,j in combinations(range(K), 2):
-                    if self.is_const(ys[i]) or self.is_const(ys[j]): continue
-                    assert i < j
+                for i,j in combinations(subgoals(r), 2):
                     next_change_p[x] = next_chart[ys[:i]] * change[ys[i]] * chart[ys[i+1:j]] * change[ys[j]] * chart[ys[j+1:]]
             chart = next_chart
             change_p = next_change_p
@@ -1281,7 +1310,7 @@ input/output declarations</summary>\
         if not isinstance(xs, tuple):
             return ResultStream(self.lookup_vals, xs)
         elif len(xs) == 0:
-            return Constant(self.Semiring.one)
+            return Constant(Product())      # like the other streams, a product of factors and not a value
         elif len(xs) == 1:   # special case to avoid extra semiones
             return self[xs[0]]
         else:
@@ -1479,10 +1508,6 @@ input/output declarations</summary>\
     #___________________________________________________________________________
     # Constant folding, running builtins, constraint propagation
 
-    def evaluate_dom(self):
-        "Replace `$dom` by its value.  For algorithms that treat every subgoal as an unknown."
-        return self.spawn([evaluate_dom(r, self.Semiring) for r in self])
-
     def constant_folding(self):
         """Fold constants within each rule's body, drop rules whose
         constant body folds to zero, and merge rules with constant RHSs
@@ -1505,7 +1530,7 @@ input/output declarations</summary>\
             else:
                 xs.append(x)
         # Drop the rule if C is zero, or almost.  But infinitely often, a small number is not small.
-        if C == self.Semiring.zero or self.Semiring.metric(C, self.Semiring.zero) <= 1e-7 and not any(map(is_dom, xs)):
+        if C == self.Semiring.zero or self.Semiring.metric(C, self.Semiring.zero) <= self.tolerance and not any(map(is_dom, xs)):
             return
         elif C == self.Semiring.one and len(xs) > 0:
             return Rule(r.head, *xs)
@@ -1562,7 +1587,7 @@ input/output declarations</summary>\
                         yield v * vs
             else:
                 for vs in self._run_builtins(ys[1:]):
-                    yield ys[0] * vs
+                    yield ys[:1] * vs      # not `ys[0] * vs`: a semiring value would try to multiply
 
     #def rewrites(self, rewrites):
     #    "Apply rewrites to the bodies of all rules in this program."
@@ -1990,6 +2015,7 @@ input/output declarations</summary>\
             `V = T(V1, ..., Vn)` / `V = V'` / `V = constant`."""
             if not isinstance(y, Term):
                 return False
+            if y.fn == '$not_matches': return True       # its first argument is a pattern, and not a value
             if y.fn == '=' and len(y.args) == 2:
                 v, rhs = y.args
                 if not isinstance(v, Var):
@@ -2269,6 +2295,7 @@ class TransformedProgram(Program):
             has_builtins = parent.has_builtins,
         )
         self.root = parent.root
+        self.tolerance = parent.tolerance
         for r in self.rules:
             assert is_tidy(r), f'redundant `$dom` in `{r}` (see `dyna/dom.py`)'
 

@@ -53,7 +53,8 @@ def join_f(f, *xs):
     else:
         for d1 in f(xs[0]):
             for d2 in join_f(f, *xs[1:]):
-                yield d1 * d2
+                # A bare value must not multiply by itself: a semiring would try.
+                yield (d1 if isinstance(d1, Product) else Product([d1])) * d2
 
 #def join(f, xs):
 #    assert isinstance(xs, tuple), xs
@@ -213,7 +214,7 @@ class Product(tuple):
                 yield from self[1:].snap_unifications()
         else:
             for ys in self[1:].snap_unifications():
-                yield x0 * ys
+                yield self[:1] * ys      # not `x0 * ys`: a semiring value would try to multiply
 
     def covers(self, ys, s=Ellipsis):
         """

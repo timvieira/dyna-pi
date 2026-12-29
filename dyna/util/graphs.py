@@ -301,7 +301,7 @@ class Graph:
         return g
 
     def transitive_closure(self, reflexive=False):
-        from dyna.execute.linear import kleene
+        from semirings.kleene import kleene
         from semirings import Boolean
 
         ix = Integerizer()

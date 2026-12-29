@@ -25,7 +25,7 @@ This note proves that each of these steps is correct. Section 10 lists what is a
 | `sum_over` | Lemma 1 |
 | `tidy_dom` (the parser) | Lemma 2 |
 | `is_tidy` (checked for every transformed program) | Lemma 5 |
-| `evaluate_dom`, `constant_folding`, `solve_linear` | Lemma 3 |
+| `evaluate_dom`, `constant_folding` | Lemma 3 |
 | `Unfold`, `Program.__setitem__` (rule elimination) | Theorem 1 |
 | `snap_unifications`, `run_builtins` | Theorem 2 |
 | `Fold` | Theorem 3 |
@@ -39,6 +39,9 @@ This note proves that each of these steps is correct. Section 10 lists what is a
   $\otimes$ distributes over them, and $0 \otimes x = 0$ for every $x$. The order $x \le x \oplus y$ is a
   partial order, and every operation is monotone and continuous in it. Nonnegative reals with $\infty$,
   Booleans, max-times and max-plus are of this kind, with $0 \cdot \infty = 0$.
+  This is what *ω-continuous* means (`Semiring.omega_continuous`). The nonnegative numbers are `NonNeg`. The
+  default, `Float`, is the real numbers. They are not ω-continuous, so there the claims below hold only if all sums converge
+  absolutely.
 - $m = \bigoplus_{n \in \mathbb{N}} 1$. This is `Semiring.multiple(inf)`: $\infty$ for numbers, and 1 if
   $\oplus$ is idempotent.
 - A **valuation** $v$ gives each ground item a value. Input relations and built-ins have fixed values.
@@ -335,8 +338,7 @@ elsewhere, such as `float('inf')` in a rule that was built by hand, has to go th
 - **Types.** Section 8 takes the input types and the rewrite rules from the user. It does not cover the types of `usefulness_analysis`. These
   leave out items that the outputs do not need, on purpose. For them the claim is only about the outputs, and it relies on that analysis.
 - **Folding.** Theorem 3 does not show that the least solution is kept. That is the job of the size measure.
-- **`newton` and `solve_linear`** can return `nan` if an infinite value occurs, as before. `newton` can also give a wrong value if an item is not
-  ground, for reasons that have nothing to do with `$dom`.
+- **`newton` and `solve_linear`** stop with an error if a rule still has a built-in after its subgoal is matched.
 - **Tolerances.** Constant folding drops factors below $10^{-7}$, except in a rule with `$dom`. The solvers ignore changes below their
   tolerance.
 - **Derivation maps** (`Transform`) are not covered. If a variable is lost, they may stop with an error, as before.
