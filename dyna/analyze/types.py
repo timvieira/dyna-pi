@@ -11,9 +11,10 @@ from itertools import combinations
 
 from dyna import (
     pp as _pp, PrettyPrinter, Boolean, Rule, Program, TransformedProgram, term_vars, fresh, Term, same, unify, Subst, Var,
-    MostGeneralSet, snap
+    MostGeneralSet, snap, is_const
 )
 from dyna.analyze.rewrites import Rewrites
+from dyna.propagate import is_compound, subterms
 
 
 DEBUG = 0
@@ -21,9 +22,7 @@ DEBUG = 0
 def debug(level=None):   # pragma: no cover
     global DEBUG
     if level is not None:
-        from dyna.analyze import rewrites
         DEBUG = level
-        rewrites.DEBUG = level
     return debug
 _debug = debug
 
@@ -50,19 +49,30 @@ def to_type_program(p):
     q.semiring = Boolean
     return q
 
-def truncate_term(x, D):
+def truncate_term(x, D, cut=None, constants=()):
     """
     Return a term that covers `x` if we exceed a representational depth limit.
+
+    If `cut` is a dictionary, we store which subterm was replaced by which variable.  Then equal subterms are replaced by the
+    same variable, and we do not replace variables and `constants`, because that would not make the term any smaller.
     """
     x = snap(x)
     if D <= 0:
-        return Var('$Trunc')   # new variable
+        if cut is None: return Var('$Trunc')   # new variable
+        if isinstance(x, Var) or x in constants: return x
+        if x not in cut: cut[x] = Var('$Trunc')
+        return cut[x]
     elif isinstance(x, Var):   # must be free because we snapped
         return x
     elif isinstance(x, Term):
-        return x.__class__(x.fn, *[truncate_term(y, D-1) for y in x.args])
+        return x.__class__(x.fn, *[truncate_term(y, D-1, cut, constants) for y in x.args])
     else:
         return x
+
+def is_taller(x, D):
+    "Does the term `x` have a compound subterm at depth `D` or below?"
+    x = snap(x)
+    return is_compound(x) and (D <= 0 or any(is_taller(y, D-1) for y in x.args))
 
 #_______________________________________________________________________________
 #
@@ -71,15 +81,22 @@ class TypeAnalyzer:
     """
     Type analyzer that uses abstract forward chaining with a constraint
     propagation system and relaxation steps.
+
+    `rewrites` and `definitions` say what the parametric constraints mean.  For example, with
+
+        definitions = "ks([]).  ks([X|Xs]) :- k(X), ks(Xs)."
+
+    the constraint `ks(Xs)` says that `Xs` is a list of elements of type `k`, and nothing else.  See `dyna/propagate.py`.
     """
 
     # Does the chart leave out items that the outputs do not need?  (Set by `Program.usefulness_analysis`.)
     only_useful = False
 
     # XXX: insts are an experimental feature
-    def __init__(self, program, input_type, rewrites, max_depth=5, use_insts=True, verbosity=0, basic=True):
+    def __init__(self, program, input_type, rewrites, max_depth=5, use_insts=True, verbosity=0, basic=True, definitions=''):
         if isinstance(input_type, str): input_type = Program(input_type)
-        if isinstance(rewrites, str): rewrites = Rewrites(rewrites)
+        if not isinstance(rewrites, Rewrites): rewrites = Rewrites(rewrites, definitions)
+        elif definitions: raise ValueError('`rewrites` already has definitions')
 
         # To run the program in the input_type, we concatenate them.
         self._program = program
@@ -99,6 +116,12 @@ class TypeAnalyzer:
         self.use_insts = use_insts
         self.max_depth = max_depth
         self.rewrites = rewrites
+
+        # The constants that the program mentions.  There are finitely many, unlike the ones that arithmetic can make.
+        self.constants = self.rewrites.cp.known_terms | {
+            t for r in self.program for x in (r.head, *r.body) if isinstance(x, Term) for a in x.args for t in subterms(a)
+        }
+        self.constants = {t for t in self.constants if is_const(t) or isinstance(t, Term) and t.arity == 0}
 
         self._verbosity = verbosity
 
@@ -206,16 +229,31 @@ class TypeAnalyzer:
 
     def _relax(self, r):
         _r = r
-        r = self.rewrites(r, USE_INSTS=self.use_insts)
+        r = self.rewrites(r, USE_INSTS=self.use_insts, drop_built=False)
         if r is None: return
-        # Relax tall terms
-        h = truncate_term(r.head, self.max_depth)
-        if self.DEBUG > 0 and not same(r.head, h):
-            print(colors.red % f'[truncate]     {r.head}')
-            print(colors.red % f'[truncate]  -> {h}')
-        # Drop any constraint that mentions local variables.
+
+        # Relax tall terms.  We keep what we know about the subterms that we cut off.
+        cut = {}
+        h = truncate_term(r.head, self.max_depth, cut, self.constants)
         head_vars = term_vars(h)
-        s = Rule(h, *{x for x in r.body if term_vars(x) <= head_vars and term_vars(x)})
+        if cut:
+            if self.DEBUG > 0:
+                print(colors.red % f'[truncate]     {r.head}')
+                print(colors.red % f'[truncate]  -> {h}')
+            s = self.rewrites.pull(h, (Subst({v: x for x, v in cut.items()}), r.body))
+            insts = {x for x in r.body if x.fn in {'$bound', '$free'} and term_vars(x) <= head_vars}
+            if self.use_insts:
+                bound = {x.args[0] for x in r.body if x.fn == '$bound'}
+                insts |= {Term('$bound', v) for x, v in cut.items() if term_vars(x) <= bound}
+            s = Rule(h, *s.body, *insts)
+        else:
+            # Drop any constraint that mentions local variables.
+            s = Rule(h, *{x for x in r.body if term_vars(x) <= head_vars and term_vars(x)})
+
+        # Constraints can also grow without limit.
+        s = Rule(h, *(x for x in s.body if not is_taller(x, self.max_depth + 1)))
+        s = self.rewrites.simplify(s)
+
         if self.DEBUG > 1:
             print(colors.yellow % '      init: ', _pp(_r, color=False))
             print(colors.yellow % '      prop: ', _pp(r, color=False))

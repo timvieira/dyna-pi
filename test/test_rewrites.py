@@ -4,6 +4,9 @@ from dyna import Program
 from dyna.analyze.rewrites import Rewrites
 
 
+STOP_ON_ERROR = False
+
+
 class CoverTester:
 
     def __init__(self):
@@ -79,6 +82,7 @@ def test_anti_unifier():
     ks([]).
     k(K)  :- ks([K|Ks]).
     ks(Ks) :- ks([K|Ks]).
+    ks([K|Ks]) :- k(K), ks(Ks).
 
 %    $fail :- k(0).
     k(s).
@@ -336,10 +340,21 @@ def test_basic_covers():
          (Y>X) :- (X<Y).
          """)
 
-    # I think these are equal sets if we have k(s).
+    # These are equal sets if `ks` is a list of `k`, and we have k(s).
+    ks = 'ks([]). ks([X|Xs]) :- k(X), ks(Xs).'
     test('phrase(s, Ys, 0, 0) += ks(Ys).',
          'phrase(s, Ys, 0, 0) += ks([s | Ys]).',
-         '=')
+         '=', rewrites=Rewrites('k(s).', definitions=ks))
+
+    # Without k(s), the second one also says that k(s) is true.
+    test('phrase(s, Ys, 0, 0) += ks(Ys).',
+         'phrase(s, Ys, 0, 0) += ks([s | Ys]).',
+         '>', rewrites=Rewrites('', definitions=ks))
+
+    # Nothing is known about `ks` unless we say so.
+    test('phrase(s, Ys, 0, 0) += ks(Ys).',
+         'phrase(s, Ys, 0, 0) += ks([s | Ys]).',
+         '^')
 
     print()
     assert not test.failed, f'{len(test.failed)} error(s), see above'
@@ -454,7 +469,7 @@ def test_advanced_covers():
     k(K)  :- ks([K|Ks]).
     ks(Ks) :- ks([K|Ks]).
 
-    %ks([K|Ks]) :- k(K), ks(Ks).
+    ks([K|Ks]) :- k(K), ks(Ks).    % only for terms that occur, so this does not run forever
 
     """)
 

@@ -15,7 +15,7 @@ laborious process.
 
 1) **Dyna language**: A high-level, domain-specific language for clear and concise dynamic program specification.
 2) **Efficient solvers**: General-purpose solvers to execute Dyna programs, including agenda-based fixpoint iteration and semiring Newton's method.
-3) **Static analysis**: Type analysis and worst-case time/space complexity analyses.
+3) **Static analysis**: Type analysis ([how it reasons about constraints](docs/local-propagation.md)) and worst-case time/space complexity analyses.
 4) **Program transformations**: Meaning-preserving Dyna-to-Dyna transformations, which systematizes the repeated insights of numerous authors when speeding up algorithms.
 5) **Optimizer**: A search algorithm for identifying a sequence of transformations that reduce the runtime complexity given an initial, correct program.
 6) **Visualization and debugging**: Tools to aid in the development of correct programs, including integration with Jupyter.

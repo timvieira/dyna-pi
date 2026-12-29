@@ -95,12 +95,12 @@ def test_oddeven():
     m.assert_equal("""
     goal.   % goal derived because we rounded up
 
-    oddlen([X, $X1, $X2, $X3, $X4, $Trunc | $$Trunc1]) += t($X1) * t(X) * t($X3) * t($X2) * t($X4).
+    oddlen([X, $X1, $X2, $X3, $X4, $X5 | $Trunc]) += t($X1) * t(X) * t($X3) * t($X2) * t($X4) * t($X5).
     oddlen([X, $X1, $X2, $X3, $X4]) += t($X3) * t($X2) * t($X1) * t(X) * t($X4).
     oddlen([X, $X1, $X2]) += t($X1) * t(X) * t($X2).
     oddlen([X]) += t(X).
 
-    evenlen([X, $X1, $X2, $X3, $X4, $Trunc | $$Trunc1]) += t($X4) * t(X) * t($X3) * t($X1) * t($X2).
+    evenlen([X, $X1, $X2, $X3, $X4, $X5 | $Trunc]) += t($X4) * t(X) * t($X3) * t($X1) * t($X2) * t($X5).
     evenlen([X, $X1, $X2, $X3]) += t($X1) * t($X2) * t(X) * t($X3).
     evenlen([X, $X1]) += t(X) * t($X1).
     evenlen([]).
@@ -440,6 +440,7 @@ def test_earley():
     ks([]).
     ks(Xs) :- ks([X|Xs]).
     k(X) :- ks([X|Xs]).
+    ks([X|Xs]) :- k(X), ks(Xs).
 
     k(s).
     n(0).
@@ -572,6 +573,7 @@ def test_pda():
     ks([]).
     k(X) :- ks([X|Xs]).
     ks(Xs) :- ks([X|Xs]).
+    ks([X|Xs]) :- k(X), ks(Xs).
 
     """
 
@@ -792,6 +794,7 @@ def test_word_list():
     ws([]).
     w(W) :- ws([W|Ws]).
     ws(Ws) :- ws([W|Ws]).
+    ws([W|Ws]) :- w(W), ws(Ws).
     """
 
     S = p.type_analysis(input_type, rewrites, max_depth=5)
