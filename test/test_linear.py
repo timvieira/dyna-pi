@@ -74,6 +74,7 @@ NONGROUND = [
     ('goal += f(X) * (X < 2).  f(1) += 3.  f(2) += 4.', 3),
     ('goal += 0 * f(X).  goal += 1.  f(X) += 3.', 1),
     ('goal += 3 * (X = Y).', INF),
+    ('goal += 0.00000001 * f.  f += 100000000.', 1),                               # a small coefficient counts
 ]
 
 
@@ -99,6 +100,11 @@ def test_items_with_variables(src, want):
 def test_newton_on_items_with_variables(src, want):
     p = Program(src, inputs='', outputs='goal.')
     assert value(p.newton()) == pytest.approx(value(p.solver2()(''))) == pytest.approx(want)
+
+
+def test_a_builtin_can_wait_for_a_later_one():
+    p = Program('goal += f(X) * (Y > 1) * (Y = X).  f(1) += 3.  f(2) += 4.', inputs='', outputs='goal.')
+    assert value(p.solve_linear()) == value(p.newton()) == 4
 
 
 def test_what_it_cannot_solve():

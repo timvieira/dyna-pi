@@ -4,6 +4,7 @@ Solve linearly recursive programs, i.e., systems of equations x = A x + b.
 from semirings.graph import WeightedGraph
 
 from dyna import Program, TransformedProgram, Rule, SolverLimitation, canonicalize, fresh, unify
+from dyna.dom import evaluate_dom, is_dom
 
 
 class LinearSolve(TransformedProgram):
@@ -51,7 +52,13 @@ class LinearSolve(TransformedProgram):
 
     def coefficients(self, p, r):
         "The items that `r` derives, with their coefficients.  It has only constants and built-ins left."
-        for q in Program([r], inputs='', outputs='', semiring=p.semiring).run_builtins():
-            if not q.is_const(): raise SolverLimitation(f'cannot evaluate the built-ins in {r}')
-            [c] = q.body
-            yield canonicalize(q.head), c
+        # Not with `run_builtins`: it drops small constants, and these are coefficients.
+        def waiting(r): return [x for x in r.body if not p.is_const(x) and not is_dom(x)]
+        for body in Program([], semiring=p.semiring)._run_builtins(r.body):
+            s = fresh(r.derive(r.head, *body))
+            if not waiting(s):
+                yield canonicalize(s.head), p.Semiring.product(evaluate_dom(s, p.Semiring).body)
+            elif len(waiting(s)) < len(waiting(r)):
+                yield from self.coefficients(p, s)       # some may be ready now
+            else:
+                raise SolverLimitation(f'cannot evaluate the built-ins in {r}')
