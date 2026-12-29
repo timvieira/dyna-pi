@@ -11,6 +11,8 @@ r"""How many values can satisfy some constraints?  Declarations of input sizes, 
 See `docs/sizes.md`.  The notation is based on Vieira, Cotterell & Eisner, "Automating the Analysis of Parsing Algorithms
 (and other Dynamic Programs)", section 5.2."""
 
+import math
+from collections import defaultdict
 from functools import lru_cache
 
 import sympy
@@ -23,7 +25,7 @@ from dyna.exceptions import DynaParserException
 from dyna.pretty import PrettyPrinter
 from dyna.rule import Rule
 from dyna.syntax import DynaTransformer, Parser, grammar, add_ops, ops
-from dyna.term import Subst, Term, fresh, is_var, term_vars
+from dyna.term import Subst, Term, Var, fresh, is_var, term_vars
 
 
 class SizeError(DynaParserException):
@@ -61,10 +63,11 @@ size_bound: "|" expr3 ("," expr3)* "|" LTE expr3 EOR
 class SizeDecl:
     """For each choice of values for the variables `given`, at most `bound` choices of the others satisfy all `constraints`."""
 
-    def __init__(self, constraints, given, bound):
+    def __init__(self, constraints, given, bound, constant=None):
         self.constraints = tuple(constraints)
         self.given = frozenset(given)
         self.bound = bound
+        self.constant = constant       # only for the builtins: a pair (test, X), where X has to match a constant that passes
 
     @classmethod
     def from_terms(cls, constraints, bound, params):
@@ -79,22 +82,33 @@ class SizeDecl:
             if is_var(t): return Term('+', t) if t in self.given else t
             return Term(t.fn, *map(mark, t.args)) if isinstance(t, Term) else t
         pp = PrettyPrinter(color=False)
-        return f'|{", ".join(pp(mark(c)) for c in self.constraints)}| <= {_SizePrinter().doprint(self.bound)}.'
+        cs = [f'({pp(mark(c))})' if c.fn == '=' else pp(mark(c)) for c in self.constraints]
+        return f'|{", ".join(cs)}| <= {_SizePrinter().doprint(self.bound)}.'
 
     def steps(self, body):
         """Each way in which the constraints of this declaration are instances of constraints in `body`, as a pair:
         the variables that need a value, and those that have at most `bound` choices of values then.
 
         An instance, and not just something that unifies: a bound on `rewrite("ROOT",Y)` says nothing about `rewrite(X,Y)`."""
-        *cs, given = fresh(Rule(Term('$decl', *self.constraints, Term('$given', *self.given)))).head.args
+        test, constant = self.constant or (None, None)
+        *cs, given, constant = fresh(Rule(Term('$decl', *self.constraints, Term('$given', *self.given), constant))).head.args
         def match(i, s, used):
             if i == len(cs):
+                if test and not test(s(constant)): return
                 yield frozenset(term_vars(s(given))), frozenset(term_vars(used))
                 return
             for b in body:
                 s1 = Subst(s).cover(cs[i], b)
                 if s1 is not Subst.FAIL: yield from match(i + 1, s1, (*used, b))
         return set(match(0, Subst(), ()))
+
+
+def _nonzero(x):
+    return isinstance(x, (int, float)) and x != 0 and math.isfinite(x)
+
+
+def _positive(x):
+    return _nonzero(x) and x > 0
 
 
 class _SizePrinter(StrPrinter):
@@ -139,6 +153,65 @@ def _polynomial(t, params):
 
 
 #_______________________________________________________________________________
+# Builtins
+
+# How many solutions a builtin has.  Comparisons such as `X < Y` have no entry, as they only filter, and neither do
+# `Z is X + Y` with only `Z` (a string can be split in many places) and `range`.  This assumes exact arithmetic on
+# finite numbers:  `inf is inf + Y` holds for every number Y, and so does `1e20 is 1e20 + Y` for small Y, by rounding.
+BUILTIN_SIZES = """
+|(+X = Y)| <= 1.             |(X = +Y)| <= 1.
+
+|Z is +X + +Y| <= 1.         |+Z is +X + Y| <= 1.        |+Z is X + +Y| <= 1.
+|Z is +X - +Y| <= 1.         |+Z is +X - Y| <= 1.        |+Z is X - +Y| <= 1.
+|Z is +X * +Y| <= 1.
+|+Z is X / +Y| <= 1.
+
+|Z is -(+X)| <= 1.           |+Z is -X| <= 1.
+|Z is abs(+X)| <= 1.         |+Z is abs(X)| <= 2.
+|Z is !(+X)| <= 1.           |+Z is !X| <= 1.
+|Z is int(+X)| <= 1.         |Z is str(+X)| <= 1.
+
+|Z is min(+X, +Y)| <= 1.     |Z is max(+X, +Y)| <= 1.
+|Z is (+X < +Y)| <= 1.       |Z is (+X <= +Y)| <= 1.
+|Z is (+X > +Y)| <= 1.       |Z is (+X >= +Y)| <= 1.
+|Z is (+X == +Y)| <= 1.      |Z is (+X != +Y)| <= 1.
+"""
+
+# These need a constant C, because of zero:  every number Y solves `0 is 0 * Y`, and every Z solves `Z is 0 / 0`.
+NONZERO_SIZES = """
+|+Z is +C * Y| <= 1.         |+C is +X / Y| <= 1.
+"""
+
+# Here X can be a string, and then a negative number is like zero:  every string X solves `"" is X * -1`.
+POSITIVE_SIZES = """
+|+Z is X * +C| <= 1.         |Z is +X / +C| <= 1.
+"""
+
+
+def _builtin_key(c):
+    [_, y] = c.args
+    return (c.fn, y.signature) if c.fn == 'is' and isinstance(y, Term) else c.fn
+
+
+@lru_cache(None)
+def builtin_decls():
+    "The declarations for each builtin."
+    decls = list(Sizes(BUILTIN_SIZES).decls)
+    for test, src in [(_nonzero, NONZERO_SIZES), (_positive, POSITIVE_SIZES)]:
+        for d in Sizes(src).decls:
+            [C] = [v for v in d.given if v.name == 'C']
+            decls.append(SizeDecl(d.constraints, d.given, d.bound, constant=(test, C)))
+    # `Z is +X`, where the operator looks like a mark
+    X, Z = Var('X'), Var('Z')
+    for v in (X, Z):
+        decls.append(SizeDecl([Term('is', Z, Term('+', X))], [v], sympy.Integer(1)))
+    table = defaultdict(list)
+    for d in decls:
+        table[_builtin_key(d.constraints[0])].append(d)
+    return table
+
+
+#_______________________________________________________________________________
 # Bounds
 
 class Sizes:
@@ -169,10 +242,11 @@ class Sizes:
 
     def _steps(self, body):
         body = {b for b in body if isinstance(b, Term)}
+        steps = {(need, gives, d.bound) for b in body if b.signature in {('=', 2), ('is', 2)}
+                 for d in builtin_decls().get(_builtin_key(b), ()) for need, gives in d.steps([b])}
         if self.implicit:
-            # Enumerating `I < K` is too expensive, so builtins have no bound.
-            return {(frozenset(), frozenset(term_vars(b)), Symbol(b.fn)) for b in body if not is_builtin(b)}
-        return {(need, gives, d.bound) for d in self.decls for need, gives in d.steps(body)}
+            return steps | {(frozenset(), frozenset(term_vars(b)), Symbol(b.fn)) for b in body if not is_builtin(b)}
+        return steps | {(need, gives, d.bound) for d in self.decls for need, gives in d.steps(body)}
 
     def bound(self, head, body, V=()):
         """At most how many instances of `head` satisfy the constraints `body`, for each choice of values for `V`?

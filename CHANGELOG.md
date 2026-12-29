@@ -25,6 +25,8 @@ differed. It covers the changes since April 2026.
 
 - New: say how large the input is, for the time and space bounds, as in `sizes="sizes: n. |at(W,I,K)| <= n. |at(W,+I,K)| <= 1."`. See
   [docs/sizes.md](docs/sizes.md).
+- The time and space bounds know how many solutions builtins such as `Z is X + 1` have. Before, a variable that only a builtin determines made
+  the bound infinite.
 - Fixed: the time bound did not use what one subgoal says about the variables of the next, because substitutions ignore a `frozenset`. Some
   bounds are lower now.
 - Rules such as `ks([X|Xs]) :- k(X), ks(Xs)` are used in both directions, but only for terms that occur. So the analysis stops, and types that are cut

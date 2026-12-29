@@ -2,14 +2,16 @@ import random
 import re
 import warnings
 from collections import defaultdict
+from itertools import product
 
 import pytest
 import sympy
 
-from dyna import Program, Rule, Term, Var, term_vars, is_var
+from dyna import Program, Rule, Subst, Term, Var, fresh, snap, term_vars, is_var
 from dyna.analyze.runtime import Runtime, Symbol
-from dyna.analyze.sizes import Sizes, SizeDecl, SizeError
-from dyna.exceptions import DynaParserException
+from dyna.analyze.sizes import Sizes, SizeDecl, SizeError, builtin_decls
+from dyna.builtin import Builtins
+from dyna.exceptions import DynaParserException, InstFault
 
 
 def body(x):
@@ -43,10 +45,11 @@ def test_syntax():
     |stack([+X|Xs])| <= (n + 2)^2 * k.
     |+I < K, pos(K)| <= n.
     |k(X), w(X)| <= 0.
+    |(+X = Y)| <= 1.
     """)
     assert s.params == ['n', 'k', 'w', 'g']
-    assert len(s.decls) == 13
-    assert [len(d.given) for d in s.decls] == [2, 1, 1, 0, 0, 0, 0, 0, 1, 2, 1, 1, 0]
+    assert len(s.decls) == 14
+    assert [len(d.given) for d in s.decls] == [2, 1, 1, 0, 0, 0, 0, 0, 1, 2, 1, 1, 0, 1]
     assert s.decls[6].bound == sympy.Min(w, 3*n**2)
 
     # what we print means the same
@@ -212,6 +215,97 @@ def test_firings_stay_below_the_bound(declared):
         for r in p:
             assert len(list(solutions(r.body, facts))) <= value(Runtime(S)(r)), [seed, r]
         assert sum(len(facts[x, 2]) for x in 'abcd') <= value(S.size()), seed
+
+#_______________________________________________________________________________
+# Builtins
+
+VALUES = [0, 1, 2, -1, -2, 0.5, True, False, "", "a", "aa", "b"]
+
+def answers(c, vs):
+    "The values of `vs` for which the solver says that the builtin `c` holds.  None if it cannot run."
+    found = set()
+    try:
+        for _ in Builtins(None)(c):
+            found.add(tuple(snap(v) for v in vs))
+    except (InstFault, TypeError):         # TypeError: 1 < "a"
+        return None
+    return found
+
+
+@pytest.mark.parametrize('decl', [d for ds in builtin_decls().values() for d in ds], ids=str)
+def test_builtin_table(decl):
+    "Compare each entry with the solver, for all values of the marked variables."
+    [c] = decl.constraints
+    given = sorted(decl.given, key=str)
+    others = [v for v in term_vars(c) if v not in decl.given]
+    ran = 0
+    for xs in product(VALUES, repeat=len(given)):
+        s = Subst(zip(given, xs))
+        # the entry has to say when it applies
+        applies = decl.steps([s(c)])
+        if not decl.constant: assert applies
+        if not applies: continue
+
+        # solve for the others
+        r = fresh(Rule(Term('h', *others), s(c)))
+        found = answers(r.body[0], r.head.args)
+        if found is not None:
+            assert len(found) <= decl.bound, [xs, found]
+            ran += bool(found)
+
+        # the others have values already, and the builtin only checks them
+        true = {ys for ys in product(VALUES, repeat=len(others)) if answers(Subst(zip(others, ys))(s(c)), [])}
+        assert len(true) <= decl.bound, [xs, true]
+    assert ran, 'the solver can never use this entry'
+
+
+def test_builtins():
+    for src in [None, 'sizes: n. |n(X)| <= n.']:
+        assert sizes(src, 'X,Y,Z', 'n(X) * n(Y) * (Z is X + Y)') == n**2
+        assert sizes(src, 'X,Y', 'n(X) * (Y is X + 1)') == n
+        assert sizes(src, 'X,Y', 'n(X) * (X is Y + 1)') == n
+        assert sizes(src, 'X,Y', 'n(X) * (X is abs(Y))') == 2*n
+        assert sizes(src, 'X,Y', 'n(X) * (Y = f(X))') == n
+        assert sizes(src, 'X,Y', 'n(X) * (X = f(Y))') == n
+        # zero
+        assert sizes(src, 'X,Y', 'n(X) * (X is 2 * Y)') == n
+        assert sizes(src, 'X,Y', 'n(X) * (X is 0 * Y)') == sympy.oo
+        assert sizes(src, 'X,Y,Z', 'n(X) * n(Z) * (Z is X * Y)') == sympy.oo
+        assert sizes(src, 'X,Y', 'n(X) * (Y is X / 2)') == n
+        assert sizes(src, 'X,Y', 'n(X) * (Y is X / 0)') == sympy.oo
+        # `"" is "a" * -1`, and the same for every other string.  With the number first, Y cannot be a string.
+        assert sizes(src, 'X,Y', 'n(X) * (X is Y * -1)') == sympy.oo
+        assert sizes(src, 'X,Y', 'n(X) * (X is -1 * Y)') == n
+        assert sizes(src, 'X,Y', 'n(X) * (X is Y * 2)') == n
+        # these have too many solutions
+        assert sizes(src, 'X,Y', 'n(X) * (X < Y)') == sympy.oo
+        assert sizes(src, 'X,Y,Z', 'n(X) * (X is Y + Z)') == sympy.oo
+        # numbers do not have to be integers, so there are infinitely many between X and Z
+        assert sizes(src, 'X,Y,Z', 'n(X) * n(Z) * (X < Y) * (Y < Z)') == sympy.oo
+
+
+def test_builtins_in_programs():
+    "The solver finds no more items than the space bound says."
+    rules = [f'b(X,Z) += a(X) * (Z is {e}).' for e in
+             ('X+1', '3-X', 'X*2', 'X*0', '0*X', 'X/2', '-X', 'abs(X)', 'max(X,1)', 'X < 1', 'X != 0')]
+    rules += [f'b(X,Z) += a(X) * (X is {e}).' for e in ('Z+1', '3-Z', 'Z*2', 'Z/2', '-Z', 'abs(Z)')]
+    rules += ['b(f(X,Y),Z) += a(X) * a(Y) * (Z is X+Y).', 'b(f(X,Y),Z) += a(X) * a(Y) * (Z is X*Y).', 'b(X,Z) += a(X) * (Z = f(X)).']
+    data = Program('a(0). a(1). a(2). a(-1). a(-2). a(0.5).')
+    for r in rules:
+        p = Program(r + ' inputs: a(_).')
+        S = p.type_analysis('a(X) :- n(X). inputs: n(_).')
+        items = [x for x in (Program(r) + data).solve() if x.head.fn == 'b']
+        assert items
+        assert len(items) <= S.size().x.subs({n: 6}) - 6 < sympy.oo, r
+        assert S.runtime(list(p)).x < sympy.oo, r
+
+
+def test_builtin_with_a_local_variable():
+    "The type of `b` cannot mention X, so nothing bounds Z in the space bound.  The time bound is not affected."
+    p = Program('b(Y,Z) += a(X) * a(Y) * (Z is X+Y). inputs: a(_).')
+    S = p.type_analysis('a(X) :- n(X). inputs: n(_).')
+    assert S.size().x == sympy.oo
+    assert S.runtime(list(p)).x < sympy.oo
 
 #_______________________________________________________________________________
 # Type analysis
