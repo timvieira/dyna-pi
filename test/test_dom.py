@@ -60,6 +60,7 @@ CALLS_RULE = {
     'analyze/abbreviate.py': {'__init__', '__head_types', 'values'},      # for inputs, recovery and types.  The new rules use `sum_over`
     'transform/lct.py': {'add_rule', '__init__'},
     'transform/slash.py': {'add_rule', '__init__'},
+    'transform/share.py': {'__init__'},           # new definitions of constants, without variables
 }
 
 
