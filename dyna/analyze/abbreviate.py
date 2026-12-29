@@ -36,7 +36,8 @@ class Abbreviate(TransformedProgram):
         del types
 
         assert self.types._input_type.inputs is not None
-        self.__check_inputs()
+        # Nobody picks a type for the facts of an input.  So each has to have one type.
+        self.__check_separate([t for t in self.types.chart if self.parent.is_input(t.head)])
 
         if debug: print(colors.render(colors.light.magenta % self.types))
 
@@ -115,19 +116,21 @@ class Abbreviate(TransformedProgram):
         assert self.types.only_useful, f'no type covers `{head_type}`'
 
         # The usefulness analysis leaves out items that the outputs do not need.  Specialize the rule to the others.
-        for t in self.types.chart.lookup(head_type.head):      # this unifies the head with each candidate
-            if self.types.rewrites.disjoint(copy, self.types.chart.rules[t.i]): continue
+        some = [t for t in self.types.chart if not self.types.rewrites.disjoint(copy, t)]
+        self.__check_separate(some)        # an item with two of these types would be counted twice
+        for t in self.types.chart.lookup(head_type.head):          # this unifies the head with the type's
+            if t.i not in {s.i for s in some}: continue
             t_head = self.types.rewrites(Rule(head_type.head, *t.body, *head_type.body))
             if t_head is None: continue
             t_head.i = t.i
             yield t_head, set(t_head.body) - set(head_type.body)
 
-    def __check_inputs(self):
-        "Nobody picks a type for the facts of an input.  So each has to have one type."
+    def __check_separate(self, types):
+        "Check that no ground item has two of these types."
         def values(t): return Rule(t.head, *[c for c in t.body if c.fn not in {'$free', '$bound'}])
-        for s, t in combinations([t for t in self.types.chart if self.parent.is_input(t.head)], 2):
+        for s, t in combinations(types, 2):
             both = self.types.rewrites.intersect(values(s), values(t))
-            assert both is None, f'the input types `{s}` and `{t}` overlap'
+            assert both is None, f'the types `{s}` and `{t}` overlap'
 
     def __check_dropped(self, t_head, new_rule):
         """The head may drop an argument only if the rule gives the same for each of its values.

@@ -174,3 +174,16 @@ def test_an_argument_with_a_constraint_is_not_dropped():
     q = p.abbreviate(types=p.type_analysis(input_type='i(X,Y) += $free(X) * $bound(Y) * (X != Y).  inputs: unused(_).'))
     [r] = [r for r in q if any(b.fn == 'i' for b in r.body)]
     assert r.same(Program(f'{r.head.fn}(X,Y) += i(X,Y) * (X != Y).').rules[0])
+
+
+def test_overlapping_useful_types_are_refused():
+    "`p(1,1)` has two of the types that the outputs need, and no type covers the head of the rule."
+    p = Program('inputs: w(_). outputs: p(1,_); p(_,1). p(X,Y) += w(X) * w(Y).')
+    with pytest.raises(AssertionError, match='overlap'): p.abbreviate(types=p.usefulness_analysis())
+
+
+def test_separate_useful_types():
+    p = Program('inputs: w(_). outputs: p(1,_); p(2,_). p(X,Y) += w(X) * w(Y).')
+    q = p.abbreviate(types=p.usefulness_analysis())
+    chart = q.solver2()(DATA)
+    assert [total(chart.user_query(x)) for x in ('p(1,1)', 'p(1,2)', 'p(2,1)', 'p(2,2)')] == [4, 6, 6, 9]

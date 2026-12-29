@@ -239,7 +239,7 @@ $$\texttt{sum\_over}\Big(W \setminus \mathrm{vars}(h\theta),\;\; n_i(K_i\rho),\;
   constraints of $i$ other than `$free` and `$bound` (`__head_types`).
 - **(C2)** The terms $Z_i\rho$ are distinct variables, and the new rule mentions none of them (`__check_dropped`).
 - **(C3)** No two types of an input relation have a ground item in common, and no constraint of an input type mentions
-  a free argument (`__check_inputs`, and an assertion for each input).
+  a free argument (`__check_separate`, and an assertion for each input).
 
 **What it takes from the user.** The input types are true: every fact of an input has one of the types, and has the same value for every value
 of an argument that its type calls free. The rewrite rules that the user gives are true.
