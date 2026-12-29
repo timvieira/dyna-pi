@@ -269,6 +269,12 @@ def test_infinite_answers(src):
     assert x.body == (float('inf'),) and y.body[0] == pytest.approx(4)          # and only what is infinite
 
 
+def test_a_new_infinite_value_is_not_rounding_error():
+    # The first step finds only x, and all its changes are infinite.
+    p = Program('x += 1.  x += x.  y += x * x.  z += x * y.', inputs='', outputs='z.', semiring=NonNeg)
+    p.newton().assert_equal(Program('x += ∞.  y += ∞.  z += ∞.', semiring=NonNeg))
+
+
 def test_the_semiring_says_what_the_solution_is():
     p = Program('x += 1.  x += 2 * x.', inputs='', outputs='x.')
     assert p.lift_semiring(NonNeg).solve_linear().rules[0].body == (float('inf'),)
