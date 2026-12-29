@@ -17,10 +17,16 @@ differed. It covers the changes since April 2026.
 - **Builtins have no solution for values of the wrong type**, such as `Y is [] + 1`, and running the program warns about it. Before, this raised an
   error or failed, depending on which arguments were known. `Y is f(X) * 2` has no solution either, since `f(X)` is read as a plain term. `Y is 1/0`
   has no solution, and `Y is 0/0` raises `InstFault` (#42).
+- **`type_analysis` refuses a constraint with the same name as an item**, as in `word(X,I) :- word(X,I), n(I).` with `inputs: word(_,_)`. Before,
+  it silently lost types.
 - `Rewrites` has no `ALLOW_FREE_MERGE` argument any more (#35).
 
 ### Type analysis
 
+- New: say how large the input is, for the time and space bounds, as in `sizes="sizes: n. |at(W,I,K)| <= n. |at(W,+I,K)| <= 1."`. See
+  [docs/sizes.md](docs/sizes.md).
+- Fixed: the time bound did not use what one subgoal says about the variables of the next, because substitutions ignore a `frozenset`. Some
+  bounds are lower now.
 - Rules such as `ks([X|Xs]) :- k(X), ks(Xs)` are used in both directions, but only for terms that occur. So the analysis stops, and types that are cut
   off at the depth limit keep what we know about them. In 830 test analyses, 222 types got sharper and none got less precise (#36).
 - `ConstraintPropagation.overlaps` checks whether a set of rules can miss something, and names the rules to add (#36).

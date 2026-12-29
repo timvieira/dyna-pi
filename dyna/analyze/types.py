@@ -10,7 +10,7 @@ from arsenal import colors
 from itertools import combinations
 
 from dyna import (
-    pp as _pp, PrettyPrinter, Boolean, Rule, Program, TransformedProgram, term_vars, fresh, Term, same, unify, Subst, Var,
+    pp as _pp, PrettyPrinter, Boolean, Rule, Program, TransformedProgram, term_vars, fresh, Term, same, unify, unifies, Subst, Var,
     MostGeneralSet, snap, is_const
 )
 from dyna.analyze.rewrites import Rewrites
@@ -93,7 +93,7 @@ class TypeAnalyzer:
     only_useful = False
 
     # XXX: insts are an experimental feature
-    def __init__(self, program, input_type, rewrites, max_depth=5, use_insts=True, verbosity=0, basic=True, definitions=''):
+    def __init__(self, program, input_type, rewrites, max_depth=5, use_insts=True, verbosity=0, basic=True, definitions='', sizes=None):
         if isinstance(input_type, str): input_type = Program(input_type)
         if not isinstance(rewrites, Rewrites): rewrites = Rewrites(rewrites, definitions)
         elif definitions: raise ValueError('`rewrites` already has definitions')
@@ -112,10 +112,14 @@ class TypeAnalyzer:
         self.program.set_input_types(self.inputs)
         self.program.set_output_types(self.outputs)
 
+        self._check_names()
+        self._sizes = sizes
+
         # configuration options
         self.use_insts = use_insts
         self.max_depth = max_depth
         self.rewrites = rewrites
+        if sizes is not None: self.sizes.check(self._constraint_signatures())
 
         # The constants that the program mentions.  There are finitely many, unlike the ones that arithmetic can make.
         self.constants = self.rewrites.cp.known_terms | {
@@ -162,6 +166,27 @@ class TypeAnalyzer:
         lines = "\n".join(lines)
 
         return 'TypeAnalyzer {\n%s\n}' % lines
+
+    def _check_names(self):
+        "A constraint may not share a name with an item, because the analysis cannot tell them apart and loses types."
+        for c in self._input_type.inputs or ():
+            if c.head.fn in {'$bound', '$free'}: continue      # these are always there
+            for r in [*self._program, *self._input_type]:
+                if unifies(fresh(c.head), r.head):
+                    raise ValueError(f'`{_pp(c.head, color=False)}` is an input of the input types, but there are also '
+                                     f'items with this name: {_pp(r, color=False)}  Rename the constraint.')
+
+    def _constraint_signatures(self):
+        cp = self.rewrites.cp
+        return {x.signature for r in [*self.inputs, *cp.rules, *cp.definitions.rules] for x in (r.head, *r.body)
+                if isinstance(x, Term)}
+
+    @property
+    def sizes(self):
+        "The size declarations."
+        from dyna.analyze.sizes import Sizes
+        if not isinstance(self._sizes, Sizes): self._sizes = Sizes(self._sizes)
+        return self._sizes
 
     @property
     def DEBUG(self):
@@ -313,8 +338,8 @@ class TypeAnalyzer:
             print(R(r))
 
     def size(self):
-        from dyna.analyze.runtime import stype_bound
-        return sum(stype_bound(self, t, frozenset(), t.body) for t in self.chart)
+        from dyna.analyze.runtime import stype_bound, warn_undeclared
+        return sum(warn_undeclared(self, stype_bound(self, t, ()), t.body) for t in self.chart)
 
     def show_size(self, full=False):
         from arsenal.maths.combinatorics import powerset
