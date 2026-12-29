@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **Upgrade `semirings`.** It now has `NonNeg`, the nonnegative numbers with infinity (#34).
+- `newton` and `solve_linear` are correct for items with variables, and keep rules with built-ins (#34).
+- **Infinite sums:** use `semiring=NonNeg`. The default, `Float`, is the real numbers. There, `goal += 1. goal += 2*goal.` has the solution
+  -1, and `newton` has no guarantee to find the sum, or to stop (#34).
+
 ## 0.10 (2026-12-28)
 
 This version is mostly about correct values. We compared the solvers and transformations on many random programs, and fixed what

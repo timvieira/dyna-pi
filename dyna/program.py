@@ -1148,6 +1148,13 @@ input/output declarations</summary>\
         """
         Simple implementation of the semiring Newton solver, which is based on
         solving repeated linearization of the program.
+
+        In an ω-continuous semiring (`Semiring.omega_continuous`), this converges to the least solution, which is the
+        sum over all derivations.  Everywhere else there is no guarantee, for this and for all solvers that iterate:
+
+          - In `Float`, the real numbers, the method can find a solution that is not the sum, or never stop.
+            Give a limit `T` if in doubt.
+          - Use `NonNeg` if no weight is negative.  Then a sum without a finite value is infinite.
         """
         before = Program()
         for (t, chart, change_p, change, next_chart) in self._newton():

@@ -39,6 +39,9 @@ This note proves that each of these steps is correct. Section 10 lists what is a
   $\otimes$ distributes over them, and $0 \otimes x = 0$ for every $x$. The order $x \le x \oplus y$ is a
   partial order, and every operation is monotone and continuous in it. Nonnegative reals with $\infty$,
   Booleans, max-times and max-plus are of this kind, with $0 \cdot \infty = 0$.
+  This is what *ω-continuous* means (`Semiring.omega_continuous`). The nonnegative numbers are `NonNeg`. The
+  default, `Float`, is the real numbers. They are not ω-continuous, so there the claims below hold only if all sums converge
+  absolutely.
 - $m = \bigoplus_{n \in \mathbb{N}} 1$. This is `Semiring.multiple(inf)`: $\infty$ for numbers, and 1 if
   $\oplus$ is idempotent.
 - A **valuation** $v$ gives each ground item a value. Input relations and built-ins have fixed values.
